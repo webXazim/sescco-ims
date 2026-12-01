@@ -1564,3 +1564,11 @@ Project Pulse physical progress tracking: weighted category/task completion, per
 ## 1.0.117 — Sourcing row-action menu overflow hotfix
 - Sourcing table row action menus now float at viewport level while open, so Supply Catalog, Material Finder, Materials, Manpower, Workforce Finder, Trades, and directory action menus are not clipped by horizontal or vertical table scrolling containers.
 - Menus automatically flip above the trigger when there is not enough room below, clamp to the viewport, remain positioned during nested scrolling/resizing, close on outside click/Escape, and retain a no-JavaScript native-details fallback.
+
+## v1.0.144 — Production deployment hotfix
+
+- Align the active release verifier, production environment example and Payroll asset cache tags with VERSION.
+- Verify all 128 permissions (31 Project Pulse) against the 0026/0027 access authority migrations and require Pulse migrations through 0016. Historical migrations and production gates are unchanged.
+- Replace checkout-writing compileall in the production merge baseline verifier with in-memory Python syntax compilation.
+- Preserve the original valid .gitattributes, .gitignore and Dockerfile; ship no Python caches. Git repositories that previously tracked caches need an explicit index cleanup before pushing this release.
+- Full verify-production-freeze.sh passed; 95 offline tests and U10 offline checks passed. Live Django, migration, Docker and browser validation remains required.

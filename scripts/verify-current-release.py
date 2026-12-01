@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Current-release source and authorization checks for SESCCO IMS v1.0.131.
+"""Current-release source and authorization checks for SESCCO IMS v1.0.144.
 
 Historical merge/release verifier scripts and manifests are immutable baseline
 artifacts for 1.0.117. This verifier checks the actual upgrade in its current
@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.0.131"
+VERSION = "1.0.144"
 HISTORIC = "1.0.117"
 
 
@@ -57,24 +57,45 @@ def check() -> None:
         fail("Missing AccessPermission enum")
     codes = [n.value.value for n in enum.body if isinstance(n, ast.Assign)
              and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)]
-    if len(codes) != len(set(codes)) or len(codes) != 124:
-        fail(f"Access catalog must contain 124 unique v1.0.131 permissions, found {len(codes)}")
+    if len(codes) != len(set(codes)) or len(codes) != 128:
+        fail(f"Access catalog must contain 128 unique v1.0.144 permissions, found {len(codes)}")
     pulse = {x for x in codes if x.startswith("pulse.")}
-    if len(pulse) != 27:
-        fail(f"Project Pulse requires 27 explicit permissions, found {len(pulse)}")
+    if len(pulse) != 31:
+        fail(f"Project Pulse requires 31 explicit permissions, found {len(pulse)}")
     essential = {
         "access.profiles.manage", "inventory.stock.approve",
         "pulse.projects.view", "pulse.team.manage", "pulse.tasks.manage",
         "pulse.progress.update", "pulse.expenses.view", "pulse.expenses.approve",
         "pulse.budgets.view", "pulse.budgets.approve",
         "pulse.financials.view", "pulse.reports.export",
+        "pulse.global_import.manage", "pulse.billing.view", "pulse.billing.manage", "pulse.billing.approve",
     }
     if essential - set(codes):
         fail(f"Critical permissions missing: {sorted(essential-set(codes))}")
-    m = ast.parse(read("apps/accounts/migrations/0025_project_pulse_u09_report_authority.py"))
+    m = ast.parse(read("apps/accounts/migrations/0026_pulse_global_import_authority.py"))
     assignments = [n.value for n in m.body if isinstance(n, ast.Assign)
                    and any(isinstance(t, ast.Name) and t.id == "ALL_PERMISSIONS" for t in n.targets)]
-    if len(assignments) != 1 or set(codes) != set(ast.literal_eval(assignments[0])):
+    if len(assignments) != 1:
+        fail("Missing frozen global-import permission catalog")
+    old = ast.literal_eval(assignments[0])
+    billing = ast.parse(read("apps/accounts/migrations/0027_pulse_billing_authority.py"))
+    new = [n.value for n in billing.body if isinstance(n, ast.Assign)
+           and any(isinstance(t, ast.Name) and t.id == "NEW" for t in n.targets)]
+    if len(new) != 1 or ast.literal_eval(new[0]) != ("pulse.billing.view", "pulse.billing.manage", "pulse.billing.approve"):
+        fail("Billing permission migration is inconsistent")
+    expected_old = ast.parse("import_module('apps.accounts.migrations.0026_pulse_global_import_authority').ALL_PERMISSIONS", mode="eval").body
+    old_expr = [n.value for n in billing.body if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "OLD" for t in n.targets)]
+    if len(old_expr) != 1 or ast.dump(old_expr[0]) != ast.dump(expected_old):
+        fail("Billing permission migration predecessor changed")
+    expected_expr = ast.parse("list(OLD[:OLD.index('pulse.global_import.manage')]+NEW+OLD[OLD.index('pulse.global_import.manage'):])", mode="eval").body
+    constraints = [kw.value for n in ast.walk(billing) if isinstance(n, ast.Call)
+                   for kw in n.keywords if kw.arg == "permission__in" and isinstance(kw.value, ast.Call)]
+    if len(constraints) != 1 or ast.dump(constraints[0]) != ast.dump(expected_expr):
+        fail("Billing database constraint expression changed")
+    i = old.index("pulse.global_import.manage")
+    expected = old[:i] + ast.literal_eval(new[0]) + old[i:]
+    if list(expected) != codes:
         fail("Active permission catalog does not match latest database constraint migration")
     # Project Managers can be assigned All or Selected projects by an authorized
     # administrator. None is disallowed, and Inventory remains limited by
@@ -106,11 +127,11 @@ def check() -> None:
         for needle in must_contain:
             if needle not in content:
                 fail(f"{file} missing required gate/marker: {needle}")
-    # Do not permit accidental removal of U01-U08 schema or access migrations.
-    for number in range(1, 8):
+    # Do not permit accidental removal of Project Pulse schema or access migrations.
+    for number in range(1, 17):
         if not list((ROOT / "apps/project_pulse/migrations").glob(f"{number:04d}_*.py")):
             fail(f"Missing Project Pulse migration {number:04d}")
-    for number in range(17, 26):
+    for number in range(17, 28):
         if not list((ROOT / "apps/accounts/migrations").glob(f"{number:04d}_*.py")):
             fail(f"Missing access authority migration {number:04d}")
     for file in (ROOT / "apps/project_pulse").rglob("*.py"):

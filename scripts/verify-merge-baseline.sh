@@ -53,7 +53,12 @@ grep -Fq 'name: ims_media_data' docker-compose.yml \
 
 if command -v python3 >/dev/null 2>&1; then
   printf 'Checking Python source syntax...\n'
-  python3 -m compileall -q apps config manage.py
+  python3 - <<'PY_CHECK'
+
+from pathlib import Path
+for path in [*Path("apps").rglob("*.py"), *Path("config").rglob("*.py"), Path("manage.py")]:
+    compile(path.read_bytes(), str(path), "exec")
+PY_CHECK
 fi
 
 if command -v node >/dev/null 2>&1; then
