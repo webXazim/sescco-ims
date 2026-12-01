@@ -31,7 +31,11 @@ def read(path: str) -> str:
 
 def check() -> None:
     if read("VERSION").strip() != VERSION:
-        fail(f"VERSION must match current release {VERSION}")
+        fail(
+            f"VERSION must match current release {VERSION}. "
+            "If a Git update was blocked, follow 'Recover a blocked Git update' "
+            "in deploy.md on origin/main."
+        )
     if f"APP_VERSION={VERSION}" not in read(".env.production.example"):
         fail("Production environment template has a mismatched application version")
     # Preserve historical release-candidate identity, not overwrite its release

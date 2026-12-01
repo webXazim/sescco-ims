@@ -437,19 +437,71 @@ duplicate jobs. The recommended consistent capture briefly stops the web writer.
 
 ## 19. Routine updates
 
-When uploading a new IMS release, preserve:
+For a Git checkout on the production `main` branch, update the source and
+deploy from `/opt/sites/ims`:
 
-```text
-.env.production
-backups/
+```bash
+cd /opt/sites/ims &&
+git fetch origin main &&
+git merge --ff-only --no-overwrite-ignore FETCH_HEAD &&
+sudo bash ./scripts/deploy-production.sh
 ```
 
-Then run:
+For archive-based installations, preserve `.env.production`, `.secrets/`, and
+the configured backup directory when installing a release. Use the same
+deployment script once the release files are in place.
 
-```sh
-cd /opt/sites/ims
-sudo ./scripts/deploy-production.sh
+### Recover a blocked Git update
+
+If Git reports that local files would be overwritten, the checkout stays at its
+old commit. A release archive unpacked over that checkout can leave `VERSION`
+and the source verifier from different releases. Run the block below as the
+`deploy` user before trying the deployment again. It stashes tracked edits and
+saves untracked files that the release would overwrite in a private directory.
+
+```bash
+(
+  set -e
+  cd /opt/sites/ims
+  if [ "$(git branch --show-current)" != main ]; then
+    echo 'Expected the production main branch. Check git status before continuing.' >&2
+    exit 1
+  fi
+  git fetch origin main
+  release_commit=$(git rev-parse FETCH_HEAD)
+  if ! git merge-base --is-ancestor HEAD "$release_commit"; then
+    echo 'The deployment branch cannot fast-forward to origin/main.' >&2
+    exit 1
+  fi
+
+  recovery_dir=$(mktemp -d "$HOME/ims-recovery.XXXXXX")
+  printf 'Recovery directory: %s\n' "$recovery_dir"
+  # Some older commits tracked the local SQLite file.
+  if [ -f db.sqlite3 ] && git ls-files --error-unmatch -- db.sqlite3 >/dev/null 2>&1; then
+    cp -p -- db.sqlite3 "$recovery_dir/db.sqlite3"
+    trap 'cp -p -- "$recovery_dir/db.sqlite3" db.sqlite3' EXIT
+  fi
+
+  git stash push --message 'IMS source before release update'
+  git diff --no-renames --diff-filter=A --name-only -z HEAD "$release_commit" > "$recovery_dir/incoming-files"
+  while IFS= read -r -d '' path; do
+    case "$path" in
+      .env|.env.local|.env.production|.secrets/*|backups/*|db.sqlite3|media/*|private_uploads/*|staticfiles/*|rehearsal-evidence/*) continue ;;
+    esac
+    if [ -f "$path" ] || [ -L "$path" ]; then
+      mkdir -p -- "$recovery_dir/source/$(dirname -- "$path")"
+      mv -- "$path" "$recovery_dir/source/$path"
+    fi
+  done < "$recovery_dir/incoming-files"
+  git merge --ff-only --no-overwrite-ignore "$release_commit"
+  python3 scripts/verify-current-release.py
+)
 ```
+
+Review tracked edits with `git stash list` and `git stash show --patch`. Review any
+saved files under `source/` in the printed recovery directory. Reapply any
+required site-specific changes individually, then run
+`sudo bash ./scripts/deploy-production.sh`.
 
 ## 20. Useful IMS commands
 
