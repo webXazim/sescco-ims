@@ -185,7 +185,7 @@ _PERMISSION_LABELS.update({
     AccessPermission.PULSE_BILLING_VIEW: "Project Pulse · Client Billing / View",
     AccessPermission.PULSE_BILLING_MANAGE: "Project Pulse · Client Billing / Submit",
     AccessPermission.PULSE_BILLING_APPROVE: "Project Pulse · Client Billing / Approve",
-    AccessPermission.PULSE_GLOBAL_IMPORT_MANAGE: "Project Pulse · Global Import / Manage",
+    AccessPermission.PULSE_GLOBAL_IMPORT_MANAGE: "Project Pulse · Global Import (retired)",
     AccessPermission.SOURCING_VENDORS_VIEW: "Vendor Sourcing · View",
     AccessPermission.SOURCING_VENDORS_MANAGE: "Vendor Sourcing · Edit",
     AccessPermission.SOURCING_MANPOWER_VIEW: "Manpower Sourcing · View",

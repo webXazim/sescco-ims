@@ -40,7 +40,20 @@
   }
   if (switcher) {
     switcher.addEventListener('toggle', () => {
-      if (switcher.open) { input.focus(); search(); }
+      if (switcher.open) {
+        // A newly opened animated disclosure may still be clipped at toggle time.
+        // Retry focus after layout, without stealing it if the user has moved on.
+        input.focus();
+        if (document.activeElement !== input) {
+          requestAnimationFrame(() => {
+            if (switcher.open && document.activeElement === summary) input.focus();
+          });
+          setTimeout(() => {
+            if (switcher.open && document.activeElement === summary) input.focus();
+          }, 220);
+        }
+        search();
+      }
       else { invalidate(); results.replaceChildren(); status.textContent = ''; }
     });
     input.addEventListener('input', () => { invalidate(); results.replaceChildren(); status.textContent = 'Searching…'; timer = setTimeout(search, 180); });
@@ -50,6 +63,26 @@
     });
     document.addEventListener('click', (event) => { if (!switcher.contains(event.target)) switcher.open = false; });
     new MutationObserver(() => { if (shell.dataset.sidebarCollapsed === 'true') switcher.open = false; }).observe(shell, {attributes:true, attributeFilter:['data-sidebar-collapsed']});
+  }
+  // Native disclosures keep keyboard and no-JS support. The name attribute
+  // provides exclusive groups in modern browsers; the toggle handler also
+  // covers older implementations. Route-derived state is never stored locally.
+  const groups = [...sidebar.querySelectorAll('[data-pulse-nav-group]')];
+  for (const group of groups) {
+    const trigger = group.querySelector('summary');
+    group.addEventListener('toggle', () => {
+      if (group.open) groups.forEach(other => { if (other !== group) other.open = false; });
+    });
+    trigger.addEventListener('click', event => {
+      if (shell.dataset.sidebarCollapsed !== 'true') return;
+      // On the desktop icon rail, expand the shared shell before revealing links.
+      const expand = document.querySelector('[data-inventory-sidebar-rail-toggle]');
+      if (!expand) return;
+      event.preventDefault();
+      expand.click();
+      group.open = true;
+      trigger.focus();
+    });
   }
   // Real anchors provide keyboard and no-JS access. Row click is enhancement only.
   document.querySelectorAll('[data-pulse-project-row]').forEach((row) => {

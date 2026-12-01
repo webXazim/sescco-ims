@@ -7,32 +7,77 @@
   <button type="button" class="pulse-mobile-close" data-pulse-mobile-close aria-label="Close navigation">×</button>
   </div>
   <div class="inventory-sidebar__switchers">{% include 'partials/platform_switchers.html' %}</div>
-  <nav class="nav inventory-sidebar__nav" aria-label="Project Pulse sections">
-    <div class="nav-group inventory-nav-group">
-      <div class="nav-label">Workspace</div>
-      <a class="nav-link {% if page_key == 'pulse-home' %}active{% endif %}" {% if page_key == 'pulse-home' %}aria-current="page"{% endif %} title="Overview" href="{% url 'project_pulse:home' %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z"/></svg><span>Overview</span></a>
-      {% if pulse_can_view_projects %}<a class="nav-link {% if page_key == 'pulse-projects' and not project %}active{% endif %}" {% if page_key == 'pulse-projects' and not project %}aria-current="page"{% endif %} title="Projects" href="{% url 'project_pulse:project_list' %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18v12H3zM3 8V5h7l2 3"/></svg><span>Projects</span></a>{% endif %}
-      {% if pulse_can_view_financials %}<a class="nav-link {% if page_key == 'pulse-finance-portfolio' %}active{% endif %}" {% if page_key == 'pulse-finance-portfolio' %}aria-current="page"{% endif %} title="Company financials" href="{% url 'project_pulse:finance_portfolio' %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 17V9m7 8V4m7 13v-5"/></svg><span>Company financials</span></a>{% endif %}
-      {% if pulse_can_open_approvals %}<a class="nav-link {% if page_key == 'pulse-approvals' %}active{% endif %}" href="{% url 'project_pulse:approval_center' %}" title="Approvals"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 12l3 3 5-6"/></svg><span>Approvals{% if pulse_pending_approval_count %} ({{ pulse_pending_approval_count }}){% endif %}</span></a>{% endif %}
-      {% if pulse_can_view_projects and pulse_can_view_reports %}<a class="nav-link {% if page_key == 'pulse-report-center' %}active{% endif %}" href="{% url 'project_pulse:report_center' %}" title="Reports"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg><span>Reports</span></a>{% endif %}
-      {% if pulse_can_global_import %}<a class="nav-link {% if page_key == 'pulse-global-import' %}active{% endif %}" {% if page_key == 'pulse-global-import' %}aria-current="page"{% endif %} title="Import Center" href="{% url 'project_pulse:global_import_center' %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 17v3h16v-3"/></svg><span>Import Center</span></a>{% endif %}
-      {% if pulse_can_view_projects and pulse_can_view_tasks %}<a class="nav-link {% if page_key == 'pulse-my-tasks' %}active{% endif %}" {% if page_key == 'pulse-my-tasks' %}aria-current="page"{% endif %} title="My works" href="{% url 'project_pulse:my_tasks' %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v15H5zM9 10l2 2 4-4M9 16h6"/></svg><span>My works</span></a>{% endif %}
-    </div>
-    {% if pulse_can_view_projects %}{% with nav_project=project|default:pulse_navigation_project %}
-    <div class="nav-group inventory-nav-group pulse-project-nav">
-      <div class="nav-label">Selected project</div>
+  <nav class="nav inventory-sidebar__nav pulse-context-nav" aria-label="Project Pulse sections" data-pulse-nav-mode="{% if project and pulse_can_view_projects %}project{% else %}workspace{% endif %}">
+    {% if project and pulse_can_view_projects %}
+    <div class="nav-group inventory-nav-group pulse-project-nav" data-pulse-project-nav>
+      <a class="nav-link pulse-back-link" title="All projects" href="{% url 'project_pulse:project_list' %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg><span>All projects</span></a>
       <details class="pulse-project-switcher" data-pulse-project-switcher data-search-url="{% url 'project_pulse:navigation_projects' %}">
-        <summary title="Switch project"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18v12H3zM3 8V5h7l2 3"/></svg><span class="pulse-switcher-copy"><strong>{% if nav_project %}{{ nav_project.name }}{% else %}Select project{% endif %}</strong><small>{% if nav_project %}{{ nav_project.code }}{% else %}Search by name or code{% endif %}</small></span><svg class="pulse-nav-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary>
+        <summary title="Switch project"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18v12H3zM3 8V5h7l2 3"/></svg><span class="pulse-switcher-copy"><strong>{{ project.name }}</strong><small>{{ project.code }}</small></span><svg class="pulse-nav-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary>
         <div class="pulse-switcher-panel"><label for="pulse-project-search">Find project</label><input type="search" id="pulse-project-search" placeholder="Name or code" maxlength="120" autocomplete="off" data-pulse-project-search><div class="pulse-switcher-results" data-pulse-project-results aria-label="Matching projects"></div><p class="pulse-switcher-status" data-pulse-project-status role="status" aria-live="polite"></p><a class="pulse-text-link" href="{% url 'project_pulse:project_list' %}">All projects</a></div>
       </details>
-      {% if nav_project %}
-      <a class="nav-link {% if project and page_key == 'pulse-projects' %}active{% endif %}" {% if project and page_key == 'pulse-projects' %}aria-current="page"{% endif %} title="Project overview" href="{% url 'project_pulse:project_detail' nav_project.code %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM8 10h8M8 14h5"/></svg><span>Project overview</span></a>
-      {% if pulse_can_view_categories or pulse_can_view_tasks %}<a class="nav-link {% if project and page_key == 'pulse-categories' or project and page_key == 'pulse-tasks' or project and page_key == 'pulse-import' %}active{% endif %}" {% if project and page_key == 'pulse-categories' or project and page_key == 'pulse-tasks' or project and page_key == 'pulse-import' %}aria-current="location"{% endif %} title="Work Progress" href="{% if pulse_can_view_categories %}{% url 'project_pulse:work_progress' nav_project.code %}{% else %}{% url 'project_pulse:works' nav_project.code %}{% endif %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h3l2 2 4-4M12 7h8M4 16h3l2 2 4-4M12 17h8"/></svg><span>Work Progress</span></a>{% endif %}
-      {% if pulse_can_view_expenses or pulse_can_view_budgets or pulse_can_view_financials or pulse_can_view_expense_categories %}<a class="nav-link {% if project and page_key == 'pulse-expenses' or project and page_key == 'pulse-budgets' or project and page_key == 'pulse-financials' or project and page_key == 'pulse-finance-dashboard' or project and page_key == 'pulse-billing' or project and page_key == 'pulse-expense-categories' %}active{% endif %}" {% if project and page_key == 'pulse-expenses' or project and page_key == 'pulse-budgets' or project and page_key == 'pulse-financials' or project and page_key == 'pulse-finance-dashboard' or project and page_key == 'pulse-billing' or project and page_key == 'pulse-expense-categories' %}aria-current="location"{% endif %} title="Financial controls" href="{% if pulse_can_view_financials %}{% url 'project_pulse:finance_dashboard' nav_project.code %}{% elif pulse_can_view_budgets %}{% url 'project_pulse:budgets' nav_project.code %}{% elif pulse_can_view_expenses %}{% url 'project_pulse:expenses' nav_project.code %}{% else %}{% url 'project_pulse:expense_categories' nav_project.code %}{% endif %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM7 10h10M7 14h6"/></svg><span>Financials</span></a>{% endif %}
-      {% if pulse_can_view_team %}<a class="nav-link {% if project and page_key == 'pulse-team' %}active{% endif %}" {% if project and page_key == 'pulse-team' %}aria-current="page"{% endif %} title="Project team" href="{% url 'project_pulse:project_team' nav_project.code %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="3"/><path d="M3 20v-3a6 6 0 0 1 12 0v3M17 4a3 3 0 0 1 0 6M21 20v-3a5 5 0 0 0-3-5"/></svg><span>Project team</span></a>{% endif %}
-      {% if pulse_can_view_reports %}<a class="nav-link {% if project and page_key == 'pulse-reports' %}active{% endif %}" {% if project and page_key == 'pulse-reports' %}aria-current="page"{% endif %} title="Project reports" href="{% url 'project_pulse:reports' nav_project.code %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-8M3 20h18"/></svg><span>Project reports</span></a>{% endif %}
+      <div class="nav-label pulse-project-label">Project management</div>
+      <a class="nav-link {% if project and page_key == 'pulse-projects' %}active{% endif %}" {% if project and page_key == 'pulse-projects' %}aria-current="page"{% endif %} title="Project overview" href="{% url 'project_pulse:project_detail' project.code %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM8 10h8M8 14h5"/></svg><span>Overview</span></a>
+      {% if pulse_can_view_categories or pulse_can_view_tasks %}
+      <details class="pulse-nav-section" data-pulse-nav-group="execution" name="pulse-project-sections" {% if page_key == 'pulse-categories' or page_key == 'pulse-tasks' or page_key == 'pulse-import' %}open data-current-section{% endif %}>
+        <summary class="nav-link pulse-nav-group-trigger {% if page_key == 'pulse-categories' or page_key == 'pulse-tasks' or page_key == 'pulse-import' %}pulse-group-current{% endif %}" title="Execution"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h3l2 2 4-4M12 7h8M4 16h3l2 2 4-4M12 17h8"/></svg><span>Execution</span><svg class="pulse-nav-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary>
+        <div class="pulse-nav-children">
+          {% if pulse_can_view_categories %}
+          <a class="nav-link pulse-nav-child {% if page_key == 'pulse-categories' %}active{% endif %}" {% if page_key == 'pulse-categories' %}aria-current="location"{% endif %} title="Work Categories" href="{% url 'project_pulse:work_progress' project.code %}"><span>Work Categories</span></a>
+          {% endif %}
+          {% if pulse_can_view_tasks %}
+          <a class="nav-link pulse-nav-child {% if page_key == 'pulse-tasks' or page_key == 'pulse-import' %}active{% endif %}" {% if page_key == 'pulse-tasks' or page_key == 'pulse-import' %}aria-current="location"{% endif %} title="All Works" href="{% url 'project_pulse:works' project.code %}"><span>All Works</span></a>
+          {% endif %}
+        </div>
+      </details>
       {% endif %}
-    </div>{% endwith %}{% endif %}
+      {% if pulse_can_view_financials or pulse_can_view_budgets or pulse_can_view_billing %}
+      <details class="pulse-nav-section" data-pulse-nav-group="finance" name="pulse-project-sections" {% if page_key == 'pulse-finance-dashboard' or page_key == 'pulse-financials' or page_key == 'pulse-budgets' or page_key == 'pulse-billing' %}open data-current-section{% endif %}>
+        <summary class="nav-link pulse-nav-group-trigger {% if page_key == 'pulse-finance-dashboard' or page_key == 'pulse-financials' or page_key == 'pulse-budgets' or page_key == 'pulse-billing' %}pulse-group-current{% endif %}" title="Financial controls"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM7 10h10M7 14h6"/></svg><span>Financials</span><svg class="pulse-nav-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary>
+        <div class="pulse-nav-children">
+          {% if pulse_can_view_financials %}
+          <a class="nav-link pulse-nav-child {% if page_key == 'pulse-finance-dashboard' %}active{% endif %}" {% if page_key == 'pulse-finance-dashboard' %}aria-current="location"{% endif %} title="Financial Overview" href="{% url 'project_pulse:finance_dashboard' project.code %}"><span>Financial Overview</span></a>
+          <a class="nav-link pulse-nav-child {% if page_key == 'pulse-financials' %}active{% endif %}" {% if page_key == 'pulse-financials' %}aria-current="location"{% endif %} title="Contracts &amp; Forecasts" href="{% url 'project_pulse:financials' project.code %}"><span>Contracts &amp; Forecasts</span></a>
+          {% endif %}
+          {% if pulse_can_view_budgets %}
+          <a class="nav-link pulse-nav-child {% if page_key == 'pulse-budgets' and request.resolver_match.url_name != 'commitments' %}active{% endif %}" {% if page_key == 'pulse-budgets' and request.resolver_match.url_name != 'commitments' %}aria-current="location"{% endif %} title="Budgets" href="{% url 'project_pulse:budgets' project.code %}"><span>Budgets</span></a>
+          <a class="nav-link pulse-nav-child {% if request.resolver_match.url_name == 'commitments' %}active{% endif %}" {% if request.resolver_match.url_name == 'commitments' %}aria-current="location"{% endif %} title="Commitments" href="{% url 'project_pulse:commitments' project.code %}"><span>Commitments</span></a>
+          {% endif %}
+          {% if pulse_can_view_billing %}
+          <a class="nav-link pulse-nav-child {% if page_key == 'pulse-billing' %}active{% endif %}" {% if page_key == 'pulse-billing' %}aria-current="location"{% endif %} title="Billing &amp; Payments" href="{% url 'project_pulse:billing' project.code %}"><span>Billing &amp; Payments</span></a>
+          {% endif %}
+        </div>
+      </details>
+      {% endif %}
+      {% if pulse_can_view_expenses or pulse_can_view_expense_categories %}
+      <details class="pulse-nav-section" data-pulse-nav-group="expenses" name="pulse-project-sections" {% if page_key == 'pulse-expenses' or page_key == 'pulse-expense-categories' %}open data-current-section{% endif %}>
+        <summary class="nav-link pulse-nav-group-trigger {% if page_key == 'pulse-expenses' or page_key == 'pulse-expense-categories' %}pulse-group-current{% endif %}" title="Expenses"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2zM8 8h8M8 12h8"/></svg><span>Expenses</span><svg class="pulse-nav-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary>
+        <div class="pulse-nav-children">
+          {% if pulse_can_view_expenses %}
+          <a class="nav-link pulse-nav-child {% if page_key == 'pulse-expenses' and request.resolver_match.url_name != 'expense_approvals' %}active{% endif %}" {% if page_key == 'pulse-expenses' and request.resolver_match.url_name != 'expense_approvals' %}aria-current="location"{% endif %} title="All Expenses" href="{% url 'project_pulse:expenses' project.code %}"><span>All Expenses</span></a>
+          {% endif %}
+          {% if pulse_can_view_expense_categories %}
+          <a class="nav-link pulse-nav-child {% if page_key == 'pulse-expense-categories' %}active{% endif %}" {% if page_key == 'pulse-expense-categories' %}aria-current="location"{% endif %} title="Expense Categories" href="{% url 'project_pulse:expense_categories' project.code %}"><span>Expense Categories</span></a>
+          {% endif %}
+          {% if pulse_can_view_expenses and pulse_can_approve_expenses %}
+          <a class="nav-link pulse-nav-child {% if request.resolver_match.url_name == 'expense_approvals' %}active{% endif %}" {% if request.resolver_match.url_name == 'expense_approvals' %}aria-current="location"{% endif %} title="Expense Approvals" href="{% url 'project_pulse:expense_approvals' project.code %}"><span>Expense Approvals</span></a>
+          {% endif %}
+        </div>
+      </details>
+      {% endif %}
+      {% if pulse_can_view_team %}<a class="nav-link {% if project and page_key == 'pulse-team' %}active{% endif %}" {% if project and page_key == 'pulse-team' %}aria-current="page"{% endif %} title="Project team" href="{% url 'project_pulse:project_team' project.code %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="3"/><path d="M3 20v-3a6 6 0 0 1 12 0v3M17 4a3 3 0 0 1 0 6M21 20v-3a5 5 0 0 0-3-5"/></svg><span>Team</span></a>{% endif %}
+      {% if pulse_can_view_reports %}<a class="nav-link {% if project and page_key == 'pulse-reports' %}active{% endif %}" {% if project and page_key == 'pulse-reports' %}aria-current="page"{% endif %} title="Project reports" href="{% url 'project_pulse:reports' project.code %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-8M3 20h18"/></svg><span>Reports</span></a>{% endif %}
+    </div>
+    {% else %}
+    <div class="nav-group inventory-nav-group" data-pulse-workspace-nav>
+      <div class="nav-label">Workspace</div>
+      <a class="nav-link {% if page_key == 'pulse-home' %}active{% endif %}" {% if page_key == 'pulse-home' %}aria-current="page"{% endif %} title="Overview" href="{% url 'project_pulse:home' %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z"/></svg><span>Overview</span></a>
+      {% if pulse_can_view_projects %}<a class="nav-link {% if page_key == 'pulse-projects' %}active{% endif %}" {% if page_key == 'pulse-projects' %}aria-current="page"{% endif %} title="Projects" href="{% url 'project_pulse:project_list' %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18v12H3zM3 8V5h7l2 3"/></svg><span>Projects</span></a>{% endif %}
+      {% if pulse_can_view_projects and pulse_can_view_tasks %}<a class="nav-link {% if page_key == 'pulse-my-tasks' %}active{% endif %}" {% if page_key == 'pulse-my-tasks' %}aria-current="page"{% endif %} title="My works" href="{% url 'project_pulse:my_tasks' %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v15H5zM9 10l2 2 4-4M9 16h6"/></svg><span>My works</span></a>{% endif %}
+      {% if pulse_can_view_financials %}<a class="nav-link {% if page_key == 'pulse-finance-portfolio' %}active{% endif %}" {% if page_key == 'pulse-finance-portfolio' %}aria-current="page"{% endif %} title="Company financials" href="{% url 'project_pulse:finance_portfolio' %}"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 17V9m7 8V4m7 13v-5"/></svg><span>Company financials</span></a>{% endif %}
+      {% if pulse_can_open_approvals %}<a class="nav-link {% if page_key == 'pulse-approvals' %}active{% endif %}" {% if page_key == 'pulse-approvals' %}aria-current="page"{% endif %} href="{% url 'project_pulse:approval_center' %}" title="Approvals"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 12l3 3 5-6"/></svg><span>Approvals</span>{% if pulse_pending_approval_count %}<span class="nav-count" aria-label="{{ pulse_pending_approval_count }} pending">{{ pulse_pending_approval_count }}</span>{% endif %}</a>{% endif %}
+      {% if pulse_can_view_projects and pulse_can_view_reports %}<a class="nav-link {% if page_key == 'pulse-report-center' %}active{% endif %}" {% if page_key == 'pulse-report-center' %}aria-current="page"{% endif %} href="{% url 'project_pulse:report_center' %}" title="Reports"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg><span>Reports</span></a>{% endif %}
+    </div>
+    {% endif %}
   </nav>
   <div class="sidebar-foot inventory-sidebar__footer">
     <details class="platform-account" data-platform-switcher>

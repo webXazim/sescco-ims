@@ -161,7 +161,7 @@ def permission_catalog() -> list[dict[str, str]]:
             AccessPermission.PULSE_BILLING_VIEW.value: "Project Pulse · Client Billing / View",
             AccessPermission.PULSE_BILLING_MANAGE.value: "Project Pulse · Client Billing / Submit",
             AccessPermission.PULSE_BILLING_APPROVE.value: "Project Pulse · Client Billing / Approve",
-            AccessPermission.PULSE_GLOBAL_IMPORT_MANAGE.value: "Project Pulse · Global Import / Manage",
+            AccessPermission.PULSE_GLOBAL_IMPORT_MANAGE.value: "Project Pulse · Global Import (retired)",
             AccessPermission.PULSE_CONTRACTS_MANAGE.value: "Project Pulse · Contract & Variations / Propose",
             AccessPermission.PULSE_CONTRACTS_APPROVE.value: "Project Pulse · Contract & Variations / Approve",
             AccessPermission.PULSE_FORECASTS_MANAGE.value: "Project Pulse · Forecasts / Propose",

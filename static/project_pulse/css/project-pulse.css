@@ -351,3 +351,80 @@
 .pulse-portfolio-table {min-width:1150px}.pulse-portfolio-table td:not(:first-child) {white-space:nowrap;font-variant-numeric:tabular-nums}.pulse-portfolio-table td small {display:block;color:#8a571f;font-size:11px}.pulse-portfolio-table td:first-child {min-width:180px}
 .pulse-finance-pagination {display:flex;gap:12px;align-items:center;justify-content:center;padding:12px}.pulse-finance-followup .pulse-page-actions {flex-wrap:wrap}
 @media(max-width:800px){.pulse-finance-board{grid-template-columns:minmax(0,1fr)}.pulse-finance-block{padding:12px}}
+
+/* Pulse-only compact sidebar: company pages never show another project's menu. */
+.pulse-shell .pulse-sidebar .nav { padding: 4px 8px 10px; scrollbar-gutter: auto; }
+.pulse-shell .pulse-sidebar .nav-label { min-height: 17px; padding: 1px 8px 4px; font-size: 10px; letter-spacing: .06em; }
+.pulse-shell .pulse-sidebar .nav-link { min-height: 33px; padding: 4px 8px; gap: 8px; border-radius: 5px; font-size: 12.5px; line-height: 1.35; }
+.pulse-shell .pulse-sidebar .nav-link > span:not(.nav-count) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pulse-shell .pulse-sidebar .nav-link.active { box-shadow: inset 2px 0 #346a9d; }
+.pulse-shell .pulse-sidebar .inventory-nav-group + .inventory-nav-group { margin-top: 10px; padding-top: 9px; }
+.pulse-shell .pulse-project-switcher { margin: 2px 0 5px; }
+.pulse-shell .pulse-project-switcher > summary { min-height: 33px; padding: 5px 8px; gap: 8px; border: 1px solid #e1e7ef; border-radius: 5px; background: #f8fafc; }
+.pulse-shell .pulse-switcher-copy { gap: 1px; }
+.pulse-shell .pulse-switcher-copy strong { font-size: 12.5px; font-weight: 650; }
+.pulse-shell .pulse-switcher-copy small { font-size: 10.5px; }
+.pulse-shell .pulse-switcher-panel { padding: 6px; gap: 5px; }
+.pulse-shell .pulse-switcher-results a { padding: 5px 6px; }
+.pulse-shell .pulse-recent-project > span { display: grid; gap: 1px; }
+.pulse-shell .pulse-recent-project small { font-size: 10px; color: #64748b; }
+.pulse-shell .pulse-recent-project strong { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.pulse-shell .app-shell[data-sidebar-collapsed="true"] .pulse-sidebar .nav-link { justify-content: center; padding-inline: 0; }
+@media (max-width: 920px) {
+  .pulse-shell .pulse-sidebar .nav-link, .pulse-shell .pulse-project-switcher > summary { min-height: 40px; }
+}
+
+/* Contextual project sidebar. The shared IMS header/module/account shell is unchanged. */
+.pulse-shell .pulse-context-nav { animation: pulse-context-enter 180ms ease-out both; }
+@keyframes pulse-context-enter { from { opacity: .5; transform: translateX(-4px); } to { opacity: 1; transform: none; } }
+.pulse-shell .pulse-project-nav { border-top: 0; padding-top: 0; margin-top: 0; }
+.pulse-shell .pulse-sidebar .pulse-back-link { color: #526579; margin-bottom: 4px; }
+.pulse-shell .pulse-project-nav .pulse-project-switcher { margin: 0 0 12px; }
+.pulse-shell .pulse-project-nav .pulse-project-switcher > summary { min-height: 44px; background: #f6f8fb; transition: background-color 160ms ease, border-color 160ms ease; }
+.pulse-shell .pulse-project-switcher > summary:hover { border-color: #a8bbd1; background: #eef3f8; }
+.pulse-shell .pulse-project-label { border-top: 1px solid #e4e9ef; padding-top: 10px; margin-bottom: 2px; }
+.pulse-shell .pulse-sidebar .nav-link { transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease; }
+.pulse-shell .pulse-nav-section { min-width: 0; }
+.pulse-shell .pulse-nav-section > summary { list-style: none; cursor: pointer; user-select: none; }
+.pulse-shell .pulse-nav-section > summary::-webkit-details-marker { display: none; }
+.pulse-shell .pulse-nav-section > summary > span { flex: 1; }
+.pulse-shell .pulse-nav-section[open] > summary { color: #29415a; background: #f3f6f9; }
+.pulse-shell .pulse-nav-section > summary.pulse-group-current { color: #214b79; font-weight: 650; }
+.pulse-shell .pulse-nav-section > summary.pulse-group-current .nav-glyph { color: #214b79; }
+.pulse-shell .pulse-nav-chevron { flex: 0 0 13px; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform 190ms cubic-bezier(.2,.7,.2,1); }
+.pulse-shell .pulse-nav-section[open] > summary .pulse-nav-chevron { transform: rotate(180deg); }
+.pulse-shell .pulse-nav-children { margin: 3px 0 4px 16px; padding-left: 9px; border-left: 1px solid #dce4ed; }
+.pulse-shell .pulse-sidebar .pulse-nav-child { min-height: 31px; padding: 4px 7px; font-size: 12px; font-weight: 500; }
+.pulse-shell .pulse-sidebar .pulse-nav-child.active { font-weight: 650; }
+.pulse-shell .pulse-nav-section[open] > .pulse-nav-children,
+.pulse-shell .pulse-project-switcher[open] > .pulse-switcher-panel { animation: pulse-submenu-enter 180ms ease-out both; }
+@keyframes pulse-submenu-enter { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+/* Modern browsers animate intrinsic disclosure height in both directions. Older
+   browsers retain native details semantics and the opening fade above. */
+@supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+  .pulse-shell .pulse-nav-section::details-content,
+  .pulse-shell .pulse-project-switcher::details-content { interpolate-size: allow-keywords; block-size: 0; overflow: clip; opacity: 0; transition: block-size 200ms cubic-bezier(.2,.7,.2,1), opacity 160ms ease, content-visibility 200ms allow-discrete; }
+  .pulse-shell .pulse-nav-section[open]::details-content,
+  .pulse-shell .pulse-project-switcher[open]::details-content { block-size: auto; opacity: 1; }
+  .pulse-shell .pulse-nav-section[open] > .pulse-nav-children,
+  .pulse-shell .pulse-project-switcher[open] > .pulse-switcher-panel { animation: none; }
+}
+@media (min-width: 921px) {
+  .pulse-shell .app-shell[data-sidebar-collapsed="true"] .pulse-nav-section > summary .pulse-nav-chevron,
+  .pulse-shell .app-shell[data-sidebar-collapsed="true"] .pulse-nav-children { display: none; }
+  .pulse-shell .app-shell[data-sidebar-collapsed="true"] .pulse-nav-section > summary.pulse-group-current { background: #e9eff7; box-shadow: inset 2px 0 #346a9d; }
+  .pulse-shell .app-shell[data-sidebar-collapsed="true"] .pulse-project-label { display: none; }
+}
+@media (max-width: 920px) {
+  .pulse-shell .pulse-sidebar .pulse-nav-child { min-height: 38px; }
+  .pulse-shell .pulse-mobile-backdrop:not([hidden]) { animation: pulse-backdrop-enter 180ms ease-out; }
+}
+@keyframes pulse-backdrop-enter { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .pulse-shell .pulse-context-nav, .pulse-shell .pulse-nav-section[open] > .pulse-nav-children,
+  .pulse-shell .pulse-project-switcher[open] > .pulse-switcher-panel, .pulse-shell .pulse-mobile-backdrop { animation: none !important; }
+  .pulse-shell .pulse-sidebar .nav-link, .pulse-shell .pulse-project-switcher > summary,
+  .pulse-shell .pulse-nav-chevron { transition: none !important; }
+  .pulse-shell .pulse-nav-section::details-content,
+  .pulse-shell .pulse-project-switcher::details-content { transition: none !important; }
+}

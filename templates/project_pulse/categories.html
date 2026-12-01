@@ -1,7 +1,7 @@
 {% extends 'project_pulse/base.html' %}
 {% block content %}
 <nav class="pulse-breadcrumb"><a href="{% url 'project_pulse:project_list' %}">Projects</a><span>/</span><a href="{% url 'project_pulse:project_detail' project.code %}">{{ project.code }}</a><span>/</span><strong>Work Progress</strong></nav>
-<section class="pulse-page-head"><div><span class="pulse-eyebrow">{{ project.name }}</span><h1>Work Progress</h1><p>Manage work categories and track completion from 0% to 100%.</p></div><div class="pulse-page-actions">
+<section class="pulse-page-head"><div><span class="pulse-eyebrow">{{ project.name }}</span><h1>Work Progress</h1><p>Manage work categories and track completion from 0% to 100%.</p></div><div class="pulse-page-actions">{% if pulse_can_import_works and work_editable %}<a class="btn" href="{% url 'project_pulse:works_import_upload' project.code %}">Import Works</a>{% endif %}
 
 {% if pulse_can_manage_categories and work_editable %}<a class="btn btn-primary" href="{% url 'project_pulse:category_new' project.code %}">Add Work Category</a>{% endif %}
 

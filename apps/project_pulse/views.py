@@ -9,7 +9,7 @@ from django.core.paginator import Paginator
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q, Count, Sum
 from django.shortcuts import get_object_or_404, redirect, render
-from django.http import HttpResponseBadRequest, FileResponse
+from django.http import HttpResponseBadRequest, HttpResponseGone, FileResponse
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from apps.accounts.access_catalog import AccessPermission
@@ -56,9 +56,14 @@ from apps.core.models import AuditArea
 from apps.core.services.audit import record_audit_event
 
 
+@never_cache
+def retired_global_import(request):
+    """No legacy upload, mapping, commit, or download endpoint remains active."""
+    return HttpResponseGone("Global import has been retired. Open a project and use Import Works.", content_type="text/plain; charset=utf-8")
+
+
 def _context(request, *, page_key, title):
     member = request.company_membership
-    from .global_import_services import can_global_import
     from .navigation import remembered_project
     can_view_projects = membership_has_permission(member, AccessPermission.PULSE_PROJECTS_VIEW)
     from .approval_center import navigation_count
@@ -67,7 +72,6 @@ def _context(request, *, page_key, title):
         "pulse_can_open_approvals": can_approve,
         "pulse_pending_approval_count": pending_count,
         "pulse_navigation_project": remembered_project(request) if can_view_projects else None,
-        "pulse_can_global_import": can_global_import(member),
         "page_key": page_key,
         "page_title": title,
         "pulse_can_view_projects": membership_has_permission(member, AccessPermission.PULSE_PROJECTS_VIEW),

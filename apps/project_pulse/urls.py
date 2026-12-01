@@ -1,6 +1,6 @@
-from django.urls import path
+from django.urls import path, re_path
 
-from . import views, global_import_views, exchange_views, navigation, billing_views, dashboard_views, center_views
+from . import views, exchange_views, navigation, billing_views, dashboard_views, center_views
 
 app_name = "project_pulse"
 
@@ -9,13 +9,9 @@ urlpatterns = [
     path("approvals/", center_views.approvals, name="approval_center"),
     path("reports/", center_views.reports, name="report_center"),
     path("reports/export/<str:format_name>/", center_views.export, name="report_center_export"),
-    path("imports/templates/<str:kind>/", exchange_views.global_template, name="global_import_template"),
     path("projects/<str:code>/works/templates/<str:kind>/", exchange_views.project_template, name="project_import_template"),
-    path("imports/", global_import_views.center, name="global_import_center"),
-    path("imports/<int:batch_id>/mapping/", global_import_views.mapping, name="global_import_mapping"),
-    path("imports/<int:batch_id>/review/", global_import_views.review, name="global_import_review"),
-    path("imports/<int:batch_id>/result/", global_import_views.result, name="global_import_result"),
-    path("imports/<int:batch_id>/cancel/", global_import_views.cancel, name="global_import_cancel"),
+    # Retired global import URLs cannot read or mutate historical batches.
+    re_path(r"^imports(?:/.*)?$", views.retired_global_import, name="retired_global_import"),
     path("financials/", dashboard_views.portfolio, name="finance_portfolio"),
     path("projects/<str:code>/financial-dashboard/", dashboard_views.project_dashboard, name="finance_dashboard"),
     path("projects/", views.project_list, name="project_list"),

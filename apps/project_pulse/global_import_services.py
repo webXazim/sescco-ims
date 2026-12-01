@@ -1,4 +1,8 @@
-"""Transactional multi-project imports; no client-supplied record data is trusted."""
+"""Legacy multi-project import services retained for historical compatibility.
+
+No web routes expose these services after retirement. Expiry cleanup remains
+active for previously staged workbooks; applied imports and aliases are retained.
+"""
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.shortcuts import get_object_or_404

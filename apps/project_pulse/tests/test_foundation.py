@@ -165,7 +165,8 @@ class ProjectPulseFoundationTests(TestCase):
         self.client.get(reverse('project_pulse:project_detail', args=[self.p1.code]))
         home = self.client.get(reverse('project_pulse:home'))
         self.assertEqual(home.context['pulse_navigation_project'].pk, self.p1.pk)
-        self.assertContains(home, 'data-pulse-project-switcher')
+        self.assertNotContains(home, 'data-pulse-project-switcher')
+        self.assertContains(home, 'data-pulse-nav-mode="workspace"')
         member.project_scopes.all().delete()
         home = self.client.get(reverse('project_pulse:home'))
         self.assertIsNone(home.context['pulse_navigation_project'])
@@ -185,3 +186,65 @@ class ProjectPulseFoundationTests(TestCase):
         self.assertContains(response, 'Work Categories')
         self.assertNotContains(response, reverse('project_pulse:financials', args=[self.p1.code]))
         self.assertNotContains(response, reverse('project_pulse:works', args=[self.p1.code]))
+
+    def test_retired_global_import_routes_cannot_read_or_write(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.project_pulse.models import PulseGlobalImportBatch, PulseTask
+        self.client.force_login(self.owner_user)
+        batch = PulseGlobalImportBatch.objects.create(
+            company=self.company, uploaded_by=self.owner, filename='old.xlsx',
+            sha256='a' * 64, status='review', staging={'private': 'old-stage'},
+            expires_at=timezone.now() + timedelta(hours=1),
+        )
+        root = reverse('project_pulse:home') + 'imports/'
+        for suffix in ('', 'templates/blank/', 'templates/current/',
+                       f'{batch.pk}/mapping/', f'{batch.pk}/review/',
+                       f'{batch.pk}/result/', f'{batch.pk}/cancel/'):
+            for method in ('get', 'post'):
+                with self.subTest(suffix=suffix, method=method):
+                    response = getattr(self.client, method)(root + suffix)
+                    self.assertContains(response, 'Global import has been retired', status_code=410)
+                    self.assertNotContains(response, 'old-stage', status_code=410)
+        batch.refresh_from_db()
+        self.assertEqual(batch.status, 'review')
+        self.assertEqual(batch.staging, {'private': 'old-stage'})
+        self.assertFalse(PulseTask.objects.exists())
+
+    def test_compact_navigation_uses_current_project_only(self):
+        self.client.force_login(self.owner_user)
+        self.client.get(reverse('project_pulse:project_detail', args=[self.p1.code]))
+        for route in ('home', 'project_list', 'report_center'):
+            response = self.client.get(reverse(f'project_pulse:{route}'))
+            self.assertEqual(response.status_code, 200)
+            sidebar = response.content.decode().split('<aside class="sidebar inventory-sidebar pulse-sidebar"', 1)[1].split('</aside>', 1)[0]
+            self.assertIn('data-pulse-nav-mode="workspace"', sidebar)
+            self.assertIn('data-pulse-workspace-nav', sidebar)
+            self.assertIn('platform-switcher--module', sidebar)
+            self.assertNotIn('data-pulse-project-nav', sidebar)
+            self.assertNotIn('data-pulse-project-switcher', sidebar)
+            self.assertNotIn('Import Center', sidebar)
+        for route, group in (('project_detail', None), ('work_progress', 'execution'),
+                             ('works', 'execution'), ('works_import_upload', 'execution'),
+                             ('finance_dashboard', 'finance'), ('commitments', 'finance'),
+                             ('expense_approvals', 'expenses'), ('project_team', None), ('reports', None)):
+            with self.subTest(route=route):
+                response = self.client.get(reverse(f'project_pulse:{route}', args=[self.p2.code]))
+                self.assertEqual(response.status_code, 200)
+                sidebar = response.content.decode().split('<aside class="sidebar inventory-sidebar pulse-sidebar"', 1)[1].split('</aside>', 1)[0]
+                self.assertIn('data-pulse-nav-mode="project"', sidebar)
+                self.assertIn('platform-switcher--module', sidebar)
+                self.assertIn('data-pulse-project-switcher', sidebar)
+                self.assertIn(self.p2.name, sidebar)
+                self.assertNotIn('data-pulse-workspace-nav', sidebar)
+                self.assertNotIn('Company financials', sidebar)
+                self.assertNotIn('Import Center', sidebar)
+                self.assertNotIn(reverse('project_pulse:works_import_upload', args=[self.p2.code]), sidebar)
+                project_nav = sidebar.split('data-pulse-project-nav', 1)[1].split('</nav>', 1)[0]
+                self.assertEqual(project_nav.count('aria-current='), 1)
+                self.assertEqual(project_nav.count('data-current-section'), int(group is not None))
+                if group:
+                    self.assertIn(f'data-pulse-nav-group="{group}" name="pulse-project-sections" open data-current-section', project_nav)
+                if route in ('works', 'work_progress'):
+                    self.assertContains(response, reverse('project_pulse:works_import_upload', args=[self.p2.code]))
+        self.assertEqual(self.client.get(reverse('project_pulse:project_import_template', args=[self.p2.code, 'blank'])).status_code, 200)
