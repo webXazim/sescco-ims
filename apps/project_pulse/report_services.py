@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from django import forms
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from apps.accounts.access_catalog import AccessPermission
@@ -26,7 +26,7 @@ MAX_REPORT_ROWS = 5000
 ZERO = Decimal('0.00')
 REPORT_TYPES = (
     ('progress', 'Execution progress'),
-    ('expenses', 'Scheduled-work expenses'),
+    ('expenses', 'Project expenses'),
     ('budgets', 'Category budgets'),
     ('financials', 'Profitability forecast'),
 )
@@ -134,7 +134,7 @@ def build_report(*, project, actor, filters, export=False):
         overall, _ = calculate_progress([project.pk])
         overall_data = overall[project.pk]
         rows = [(t.category.name, t.title, t.get_status_display(),
-                 f"{t.progress_percent}%", t.due_date or '') for t in tasks]
+                 f"{t.progress_percent}%" if t.progress_known else "Unknown", t.due_date or '') for t in tasks]
         return PulseReport(kind, 'Execution progress',
             ('Work Category', 'Work', 'Status', 'Completion', 'Target date'), rows,
             [('Filtered works', len(tasks)),
@@ -146,11 +146,11 @@ def build_report(*, project, actor, filters, export=False):
              'Archived work/categories and (unless selected) cancelled work are excluded.'])
 
     if kind == 'expenses':
-        qs = (PulseExpenseEntry.objects.filter(task__category__project=project, voided_at__isnull=True)
-              .select_related('task__category', 'expense_category')
+        qs = (PulseExpenseEntry.objects.filter(expense_category__project=project, voided_at__isnull=True)
+              .select_related('task__category', 'work_category', 'expense_category')
               .order_by('-expense_date', '-pk'))
         if category:
-            qs = qs.filter(task__category=category)
+            qs = qs.filter(Q(task__category=category) | Q(work_category=category))
         if filters.get('expense_category'):
             qs = qs.filter(expense_category=filters['expense_category'])
         if filters.get('approval_status'):
@@ -169,7 +169,7 @@ def build_report(*, project, actor, filters, export=False):
         for entry in entries:
             approved = entry.approval_status == entry.ApprovalStatus.APPROVED
             paid = _amount(paid_map.get(entry.pk)) if approved else ZERO
-            rows.append((entry.expense_date, entry.task.category.name, entry.task.title,
+            rows.append((entry.expense_date, entry.allocation_category.name if entry.allocation_category else "Project overhead", entry.task.title if entry.task_id else "—",
                          entry.expense_category.name, entry.description, entry.supplier_name or '—',
                          entry.get_approval_status_display(), entry.amount, paid,
                          entry.amount - paid if approved else '—'))
@@ -179,7 +179,7 @@ def build_report(*, project, actor, filters, export=False):
                 paid_total += paid
             elif entry.approval_status == entry.ApprovalStatus.PENDING:
                 pending_total += entry.amount
-        return PulseReport(kind, 'Scheduled-work expenses',
+        return PulseReport(kind, 'Project expenses',
             ('Date', 'Work Category', 'Work', 'Expense type', 'Description', 'Supplier',
              'Approval status', 'Amount SAR', 'Paid SAR', 'Due SAR'), rows,
             [('Entries', len(entries)), ('Recorded SAR', recorded_total), ('Approved SAR', approved_total),
@@ -196,7 +196,7 @@ def build_report(*, project, actor, filters, export=False):
                  r['amount'] if r['amount'] is not None else 'Not set', r['actual'],
                  r['remaining'] if r['remaining'] is not None else '—',
                  r['utilization'] if r['utilization'] is not None else '—',
-                 'Over budget' if r['over_budget'] else ('Not set' if r['amount'] is None else 'Within budget')) for r in selected]
+                 'Over budget' if r['over_budget'] else ('Not set' if r['amount'] is None else 'Within budget'), r['committed'], r['available'] if r['available'] is not None else '—') for r in selected]
         selected_budget = sum((r['amount'] for r in selected if r['amount'] is not None), ZERO)
         selected_actual = sum((r['actual'] for r in selected), ZERO)
         # A missing budget is NOT an approved zero budget: its actual expenses
@@ -204,7 +204,7 @@ def build_report(*, project, actor, filters, export=False):
         budgeted_actual = sum((r['actual'] for r in selected if r['amount'] is not None), ZERO)
         unbudgeted_actual = selected_actual - budgeted_actual
         return PulseReport(kind, 'Category budgets',
-            ('Work category', 'Approved budget SAR', 'Approved expenses SAR', 'Balance SAR', 'Used %', 'Status'), rows,
+            ('Work category', 'Approved budget SAR', 'Approved expenses SAR', 'Balance SAR', 'Used %', 'Status', 'Outstanding commitments SAR', 'Available after commitments SAR'), rows,
             [('Approved budgets (selected) SAR', selected_budget),
              ('Approved expenses (selected) SAR', selected_actual),
              ('Unbudgeted approved expenses (selected) SAR', unbudgeted_actual),

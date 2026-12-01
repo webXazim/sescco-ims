@@ -1,4 +1,5 @@
 """Atomic audited U03 task/category writes. No Inventory/Payroll/finance effects."""
+from decimal import Decimal
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.shortcuts import get_object_or_404
@@ -10,12 +11,13 @@ from apps.core.models import AuditArea
 from apps.core.services.audit import record_audit_event
 from apps.projects.models import Project
 
+from .importing.provenance import manual_changes, json_percent
 from .models import PulseTask, PulseWorkCategory, PulseProgressUpdate, PulseBudgetRevision
 
 
-_CATEGORY_FIELDS = ("name", "description", "sort_order", "progress_weight")
+_CATEGORY_FIELDS = ("name", "section", "description", "sort_order", "progress_weight")
 _TASK_FIELDS = ("category", "serial_number", "title", "unit", "quantity",
-                "description", "assigned_to", "priority", "status", "planned_start",
+                "description", "issues", "remarks", "assigned_to", "priority", "status", "planned_start",
                 "due_date", "sort_order", "progress_weight")
 
 
@@ -55,7 +57,7 @@ def _task(project, task_id, *, active=False):
 
 
 def _category_snapshot(row):
-    return {"name": row.name, "code": row.code, "description": row.description,
+    return {"name": row.name, "section": row.section, "code": row.code, "description": row.description,
             "order": row.sort_order, "progress_weight": str(row.progress_weight),
             "archived": bool(row.archived_at)}
 
@@ -63,12 +65,12 @@ def _category_snapshot(row):
 def _task_snapshot(row):
     return {"category_id": row.category_id, "serial_number": row.serial_number,
             "title": row.title, "unit": row.unit,
-            "quantity": str(row.quantity) if row.quantity is not None else None,
+            "quantity": format(Decimal(str(row.quantity)), ".4f") if row.quantity is not None else None,
             "last_import_batch_id": row.last_import_batch_id,
             "import_row_number": row.import_row_number,
-            "description": row.description, "assigned_membership": str(row.assigned_to_id or ""),
+            "description": row.description, "issues": row.issues, "remarks": row.remarks, "assigned_membership": str(row.assigned_to_id or ""),
             "priority": row.priority, "status": row.status,
-            "progress_percent": row.progress_percent, "progress_weight": str(row.progress_weight),
+            "progress_percent": json_percent(row.progress_percent), "progress_known": row.progress_known, "tracking_method": row.tracking_method, "completed_quantity": format(Decimal(str(row.completed_quantity)), ".4f") if row.completed_quantity is not None else None, "progress_weight": str(row.progress_weight),
             "planned_start": str(row.planned_start or ""), "due_date": str(row.due_date or ""),
             "order": row.sort_order, "archived": bool(row.archived_at)}
 
@@ -129,6 +131,8 @@ def save_task(*, actor, project_id, data, task_id=None, request=None):
     # A completed work cannot be silently reopened/reset via metadata editing:
     # that requires the explicit percentage + status progress workflow.
     if row.status != old_status:
+        if row.tracking_method == "quantity":
+            raise ValidationError("Use Update Progress for quantity-tracked work status changes.")
         if not all(membership_has_permission(actor, perm) for perm in (
             AccessPermission.PULSE_PROGRESS_VIEW, AccessPermission.PULSE_PROGRESS_UPDATE
         )):
@@ -144,11 +148,16 @@ def save_task(*, actor, project_id, data, task_id=None, request=None):
     # If status was not changed, preserve row.progress_percent exactly.
     if row.category.project_id != project.pk or row.category.archived_at is not None:
         raise ValidationError({"category": "Choose an active category within this project."})
+    row.full_clean()
+    if before:
+        row.import_provenance = manual_changes(row.import_provenance, before, _task_snapshot(row), actor.pk, timezone.now().isoformat())
     row.save()
     if row.status != old_status or row.progress_percent != old_percent:
         PulseProgressUpdate.objects.create(
             task=row, previous_percent=old_percent, new_percent=row.progress_percent,
             previous_status=old_status, new_status=row.status,
+            previous_known=row.progress_known, new_known=row.progress_known,
+            previous_quantity=row.completed_quantity, new_quantity=row.completed_quantity,
             note="Status updated through the task editor.", updated_by=actor,
         )
     _audit(project, actor, "pulse.task.updated" if before else "pulse.task.created",

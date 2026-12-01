@@ -84,7 +84,7 @@ class ExecutionScheduleTests(TestCase):
         self.assertContains(response, "Work Progress")
         self.assertContains(response, "Project information")
         self.assertContains(response, "Financial controls")
-        self.assertContains(response, "More tools")
+        self.assertContains(response, "Project team")
         self.assertNotContains(response, "Site handover")  # Work list belongs on its category page.
         self.assertContains(response, "Mobilization")
         self.assertNotContains(response, "Expense classifications")  # No duplicate standalone panel.

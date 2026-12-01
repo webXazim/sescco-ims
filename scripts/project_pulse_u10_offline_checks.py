@@ -29,11 +29,13 @@ def verify_python():
 def verify_routes():
     from_file = ROOT / 'apps/project_pulse/urls.py'
     src = from_file.read_text()
-    destinations = set(re.findall(r'views\.(\w+)\s*,\s*name\s*=', src))
+    destinations = set(re.findall(r'(\w+)\.(\w+)\s*,\s*name\s*=', src))
     names = set(re.findall(r'name\s*=\s*[\'\"](\w+)[\'\"]', src))
-    view_tree = ast.parse((ROOT/'apps/project_pulse/views.py').read_text())
-    functions = {node.name for node in view_tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
-    assert destinations and destinations <= functions, f'Undefined views: {destinations-functions}'
+    assert destinations
+    for module, function in destinations:
+        tree = ast.parse((ROOT/'apps/project_pulse'/f'{module}.py').read_text())
+        functions = {node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        assert function in functions, f'Undefined view: {module}.{function}'
     templates = ROOT/'templates/project_pulse'
     for file in templates.rglob('*.html'):
         for match in re.findall(r"\{%\s*url\s+['\"]project_pulse:([a-zA-Z_0-9]+)['\"]", file.read_text()):
@@ -48,12 +50,14 @@ def verify_permissions():
         n.value.value for n in enum.body
         if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)
     }
-    latest = ast.parse((ROOT/'apps/accounts/migrations/0025_project_pulse_u09_report_authority.py').read_text())
+    latest = ast.parse((ROOT/'apps/accounts/migrations/0026_pulse_global_import_authority.py').read_text())
     vals = next(n.value for n in latest.body if isinstance(n, ast.Assign)
                 and any(isinstance(x, ast.Name) and x.id == 'ALL_PERMISSIONS' for x in n.targets))
-    migrated = set(ast.literal_eval(vals))
+    billing = ast.parse((ROOT/'apps/accounts/migrations/0027_pulse_billing_authority.py').read_text())
+    new = next(n.value for n in billing.body if isinstance(n, ast.Assign) and any(isinstance(x, ast.Name) and x.id == 'NEW' for x in n.targets))
+    migrated = set(ast.literal_eval(vals)) | set(ast.literal_eval(new))
     assert codes == migrated, f'Catalog/migration mismatch: {sorted(codes ^ migrated)}'
-    assert len([x for x in codes if x.startswith('pulse.')]) == 27
+    assert len([x for x in codes if x.startswith('pulse.')]) == 31
     version_parts = (ROOT/'VERSION').read_text().strip().split('.')
     assert len(version_parts) == 3 and all(part.isdecimal() for part in version_parts), 'Invalid release version'
     assert tuple(map(int, version_parts)) >= (1, 0, 128), 'Execution schedule release is missing'
@@ -87,15 +91,17 @@ def verify_ui_organization():
     css = (ROOT/'static/project_pulse/css/project-pulse.css').read_text()
     assert 'class="pulse-dashboard-grid"' in detail
     assert 'class="pulse-dashboard-progress"' in detail
-    assert '<h2>Execution schedule</h2>' in detail
+    assert '<h2>Work Progress</h2>' in detail
     assert '<h2>Financial snapshot</h2>' in detail
     assert "{% if pulse_can_view_expenses or pulse_can_view_budgets or pulse_can_view_financials %}" in detail
     assert '{% if pulse_can_view_expenses %}' in detail
     assert '{% if pulse_can_view_budgets %}' in detail
     assert '{% if pulse_can_view_financials %}' in detail
-    assert 'class="pulse-nav-disclosure"' in sidebar
+    assert 'data-pulse-project-switcher' in sidebar
     assert '{% if pulse_can_view_financials %}' in sidebar
-    assert 'More tools' in sidebar and 'Financial controls' in sidebar
+    assert 'Project team' in sidebar and 'Financial controls' in sidebar
+    tabs = (ROOT/'templates/project_pulse/section_tabs.html').read_text()
+    assert 'Work Categories' in tabs and 'All Works' in tabs and 'Expense approvals' in tabs
     assert '.pulse-dashboard-grid' in css and '@media(max-width:760px)' in css
     assert 'pulse-content' in css
     return 'schedule-first overview + scoped finance/navigation'

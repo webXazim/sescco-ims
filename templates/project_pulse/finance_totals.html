@@ -1,0 +1,38 @@
+{# Shared financial metrics; each total represents the selected authorized scope. #}
+<div class="pulse-finance-board">
+  <section class="pulse-finance-block"><h2>Contract &amp; budget <small>SAR</small></h2>
+    <dl><div><dt>Original contract</dt><dd>{% if totals.base is None %}Not set{% else %}{{ totals.base|floatformat:'2g' }}{% endif %}</dd></div>
+    <div><dt>Approved variations</dt><dd>{{ totals.variations|floatformat:'2g' }}</dd></div>
+    <div><dt>Revised contract</dt><dd>{% if totals.contract is None %}Not set{% else %}{{ totals.contract|floatformat:'2g' }}{% endif %}</dd></div>
+    <div><dt>Recorded approved budget</dt><dd>{{ totals.budget|floatformat:'2g' }}</dd></div></dl>
+    <p class="pulse-finance-note">Contract coverage: {{ totals.contract_coverage }}/{{ totals.count }} · Complete budgets: {{ totals.budget_coverage }}/{{ totals.count }} projects.</p>
+  </section>
+  <section class="pulse-finance-block"><h2>Cost &amp; commitments <small>SAR</small></h2>
+    <dl><div><dt>Approved expenses</dt><dd>{{ totals.actual|floatformat:'2g' }}</dd></div>
+    <div><dt>Outstanding commitments</dt><dd>{{ totals.commitments|floatformat:'2g' }}</dd></div>
+    <div><dt>Budget less approved expenses</dt><dd>{{ totals.budget_balance|floatformat:'2g' }}</dd></div>
+    <div><dt>After outstanding commitments</dt><dd{% if totals.available < 0 %} class="pulse-finance-negative"{% endif %}>{{ totals.available|floatformat:'2g' }}</dd></div>
+    <div><dt>Expense payments recorded</dt><dd>{{ totals.paid|floatformat:'2g' }}</dd></div>
+    <div><dt>Unpaid approved expenses</dt><dd>{{ totals.supplier_payable|floatformat:'2g' }}</dd></div></dl>
+    {% if totals.budget_coverage != totals.count %}<p class="pulse-finance-note">Incomplete budgets: balances compare recorded allocations only, not an authorized total spending limit.</p>{% endif %}
+  </section>
+  <section class="pulse-finance-block"><h2>Forecast profitability <small>SAR</small></h2>
+    <dl><div><dt>Estimated final cost (covered)</dt><dd>{% if totals.forecast_final_cost is None %}Not available{% else %}{{ totals.forecast_final_cost|floatformat:'2g' }}{% endif %}</dd></div>
+    <div><dt>Forecast profit / loss (covered)</dt><dd{% if totals.forecast_profit < 0 %} class="pulse-finance-negative"{% endif %}>{% if totals.forecast_profit is None %}Not available{% else %}{{ totals.forecast_profit|floatformat:'2g' }}{% endif %}</dd></div>
+    <div><dt>Contract-weighted forecast margin</dt><dd>{% if totals.forecast_margin is None %}Not available{% else %}{{ totals.forecast_margin|floatformat:2 }}%{% endif %}</dd></div></dl>
+    <p class="pulse-finance-note">Current forecast coverage: {{ totals.forecast_coverage }}/{{ totals.count }} projects. {{ totals.stale_count }} stale · {{ totals.shortfall_count }} below outstanding commitments. Missing or flagged forecasts excluded; not recognized profit.</p>
+  </section>
+  {% if billing_visible %}<section class="pulse-finance-block"><h2>Billing &amp; collections <small>SAR</small></h2>
+    <dl><div><dt>Submitted work invoices</dt><dd>{{ totals.submitted|floatformat:'2g' }}</dd></div>
+    <div><dt>Certified work (excl. VAT)</dt><dd>{{ totals.certified|floatformat:'2g' }}</dd></div>
+    <div><dt>Certified net payable</dt><dd>{{ totals.invoice_payable|floatformat:'2g' }}</dd></div>
+    <div><dt>Net invoice collections</dt><dd>{{ totals.collected|floatformat:'2g' }}</dd></div>
+    <div><dt>Outstanding receivables</dt><dd>{{ totals.receivables|floatformat:'2g' }}</dd></div>
+    <div><dt>Overdue receivables</dt><dd{% if totals.overdue > 0 %} class="pulse-finance-negative"{% endif %}>{{ totals.overdue|floatformat:'2g' }}</dd></div>
+    <div><dt>Retention held</dt><dd>{{ totals.retention_balance|floatformat:'2g' }}</dd></div>
+    <div><dt>Unrecovered advances</dt><dd>{{ totals.advance_balance|floatformat:'2g' }}</dd></div>
+    <div><dt>Net client receipts incl. advances</dt><dd>{{ totals.cash_received|floatformat:'2g' }}</dd></div>
+    <div><dt>Recorded receipts less expense payments</dt><dd{% if totals.recorded_cash_position < 0 %} class="pulse-finance-negative"{% endif %}>{{ totals.recorded_cash_position|floatformat:'2g' }}</dd></div></dl>
+    <p class="pulse-finance-note">Recorded cash measure only; not a bank balance or VAT-normalized cash flow. Retention releases and advances are not additional certified work.</p>
+  </section>{% endif %}
+</div>

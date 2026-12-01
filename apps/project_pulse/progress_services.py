@@ -12,6 +12,8 @@ from apps.core.models import AuditArea
 from apps.core.services.audit import record_audit_event
 from apps.projects.models import Project
 
+from .importing.provenance import percent, quantity_percent, manual_changes
+from .work_services import _task_snapshot
 from .models import PulseProgressUpdate, PulseProjectTeamMember, PulseTask, PulseWorkCategory
 
 
@@ -60,7 +62,7 @@ def calculate_progress(project_ids, *, today=None):
     projects = {pk: {
         "percent": Decimal("0.0"), "has_work": False,
         "task_count": 0, "completed_count": 0, "overdue_count": 0,
-        "category_count": 0, "measured_categories": 0,
+        "category_count": 0, "measured_categories": 0, "unknown_works": 0,
         "_category_percent_sum": _ZERO,
     } for pk in ids}
     cats = {}
@@ -69,26 +71,28 @@ def calculate_progress(project_ids, *, today=None):
             "id": cat["id"], "project_id": cat["project_id"],
             "percent": Decimal("0.0"), "has_work": False,
             "task_count": 0, "completed_count": 0, "overdue_count": 0,
-            "_work_percent_sum": _ZERO,
+            "_work_percent_sum": _ZERO, "measured_works": 0,
         }
         projects[cat["project_id"]]["category_count"] += 1
     if cats:
         for task in PulseTask.objects.filter(
             category_id__in=cats, archived_at__isnull=True,
         ).exclude(status=PulseTask.Status.CANCELLED).values(
-            "category_id", "status", "progress_percent", "due_date"
+            "category_id", "status", "progress_percent", "progress_known", "due_date"
         ):
             category = cats[task["category_id"]]
             completed = task["status"] == PulseTask.Status.COMPLETED
             category["task_count"] += 1
-            category["_work_percent_sum"] += Decimal(task["progress_percent"])
+            if task["progress_known"]:
+                category["_work_percent_sum"] += Decimal(task["progress_percent"])
+                category["measured_works"] += 1
             if completed:
                 category["completed_count"] += 1
             if task["due_date"] and task["due_date"] < today and not completed:
                 category["overdue_count"] += 1
     for category in cats.values():
         project = projects[category["project_id"]]
-        count = category["task_count"]
+        count = category["measured_works"]
         category["has_work"] = count > 0
         if count:
             raw_percent = category.pop("_work_percent_sum") / Decimal(count)
@@ -97,11 +101,12 @@ def calculate_progress(project_ids, *, today=None):
             project["measured_categories"] += 1
         else:
             category.pop("_work_percent_sum")
-        project["task_count"] += count
+        project["unknown_works"] += category["task_count"] - count
+        project["task_count"] += category["task_count"]
         project["completed_count"] += category["completed_count"]
         project["overdue_count"] += category["overdue_count"]
     for project in projects.values():
-        project["has_work"] = project["task_count"] > 0
+        project["has_work"] = project["measured_categories"] > 0
         project["percent"] = _percent(
             project.pop("_category_percent_sum"), Decimal(project["measured_categories"])
         )
@@ -118,7 +123,7 @@ def status_for_percentage(progress_percent):
 
 
 @transaction.atomic
-def record_progress(*, actor, project_id, task_id, progress_percent, status="auto", note="", request=None):
+def record_progress(*, actor, project_id, task_id, progress_percent, status="auto", note="", request=None, tracking_method=None, completed_quantity=None, planned_quantity=None, issues=None, remarks=None):
     """Atomic progress edit; project lock serializes against task edits/archives."""
     required = (AccessPermission.PULSE_OVERVIEW_VIEW, AccessPermission.PULSE_PROJECTS_VIEW,
                 AccessPermission.PULSE_TASKS_VIEW, AccessPermission.PULSE_PROGRESS_VIEW,
@@ -139,14 +144,29 @@ def record_progress(*, actor, project_id, task_id, progress_percent, status="aut
         raise ValidationError("Archived tasks cannot be updated.")
     if not can_update_task_progress(actor, task):
         raise PermissionDenied("You are not authorized to update works in this project.")
+    before = _task_snapshot(task)
+    method = tracking_method or task.tracking_method
+    if method not in ("percentage", "quantity"):
+        raise ValidationError("Invalid progress tracking method.")
     try:
-        percentage = int(progress_percent)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValidationError({"progress_percent": "Enter a whole number from 0 to 100."}) from exc
-    if str(progress_percent).strip() != str(percentage) or not 0 <= percentage <= 100:
-        raise ValidationError({"progress_percent": "Enter a whole number from 0 to 100."})
+        if method == "quantity":
+            if tracking_method is None:
+                raise ValueError("Use Update Progress to change quantity-based completion.")
+            if planned_quantity is not None and planned_quantity != task.quantity:
+                if not membership_has_permission(actor, AccessPermission.PULSE_TASKS_MANAGE):
+                    raise PermissionDenied("Work management permission is required to change the planned quantity.")
+                task.quantity = planned_quantity
+            measured = quantity_percent(task.quantity, completed_quantity)
+            known = measured is not None
+            percentage = measured if known else Decimal("0.00")
+        else:
+            percentage = percent(progress_percent)
+            known = True
+            completed_quantity = None
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
     if status in (None, "", "auto"):
-        status = status_for_percentage(percentage)
+        status = status_for_percentage(percentage) if known else (PulseTask.Status.IN_PROGRESS if completed_quantity else PulseTask.Status.NOT_STARTED)
     elif status not in PulseTask.Status.values:
         raise ValidationError({"status": "Invalid work status."})
     # A completed work must have exactly 100%, and a not-started work must
@@ -162,21 +182,34 @@ def record_progress(*, actor, project_id, task_id, progress_percent, status="aut
     if len(note) > 2000:
         raise ValidationError({"note": "Progress note must be 2,000 characters or fewer."})
     before_status, before_percent = task.status, task.progress_percent
+    old_known, old_quantity = task.progress_known, task.completed_quantity
     task.status, task.progress_percent = status, percentage
+    task.tracking_method, task.progress_known = method, known
+    task.completed_quantity = completed_quantity
+    if issues is not None:
+        task.issues = issues.strip()
+    if remarks is not None:
+        task.remarks = remarks.strip()
     task.full_clean()
-    if before_status == status and before_percent == percentage and not note:
+    after = _task_snapshot(task)
+    if before == after and not note:
         raise ValidationError("Provide a progress change or a note before saving.")
-    task.save(update_fields=["status", "progress_percent", "updated_at"])
+    changed_notes = [field.capitalize() for field in ("issues", "remarks") if before[field] != after[field]]
+    if changed_notes and not note:
+        note = "Updated " + " and ".join(changed_notes).lower() + ". See audit history for values."
+    task.import_provenance = manual_changes(task.import_provenance, before, after, actor.pk, timezone.now().isoformat())
+    task.save(update_fields=["status", "progress_percent", "tracking_method", "progress_known", "completed_quantity", "quantity", "issues", "remarks", "import_provenance", "updated_at"])
     update = PulseProgressUpdate.objects.create(
         task=task, previous_percent=before_percent, new_percent=percentage,
+        previous_known=old_known, new_known=known, previous_quantity=old_quantity, new_quantity=completed_quantity,
         previous_status=before_status, new_status=status, note=note, updated_by=actor,
     )
     record_audit_event(
         company=project.company, area=AuditArea.PROJECTS, action="pulse.task.progress_updated",
         object_type="project_pulse.PulseTask", object_id=task.pk,
         object_label=f"{project.code} · {task.title}", actor_membership=actor,
-        before={"status": before_status, "progress_percent": before_percent},
-        after={"status": status, "progress_percent": percentage, "note": note, "progress_update_id": update.pk},
+        before=before,
+        after={**after, "note": note, "progress_update_id": update.pk},
         request=request,
     )
     return update

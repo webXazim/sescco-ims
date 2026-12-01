@@ -11,7 +11,7 @@
   function updateFromNumber() {
     if (!number.value.trim()) return;
     const value = Number(number.value);
-    if (!Number.isFinite(value) || value < 0 || value > 100 || !Number.isInteger(value)) return;
+    if (!Number.isFinite(value) || value < 0 || value > 100) return;
     range.value = String(value);
     output.textContent = value + "%";
   }
@@ -20,5 +20,14 @@
     output.textContent = range.value + "%";
   });
   number.addEventListener('input', updateFromNumber);
-  updateFromNumber();
+  const method = form.querySelector('[name="tracking_method"]');
+  const syncMode = () => {
+    const quantity = method && method.value === 'quantity';
+    number.disabled = Boolean(quantity);
+    range.disabled = Boolean(quantity);
+    if (quantity) output.textContent = 'Calculated from quantities';
+    else updateFromNumber();
+  };
+  if (method) method.addEventListener('change', syncMode);
+  syncMode();
 })();

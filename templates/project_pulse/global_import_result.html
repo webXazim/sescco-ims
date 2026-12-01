@@ -1,0 +1,5 @@
+{% extends 'project_pulse/base.html' %}
+{% block content %}
+<section class="pulse-page-head"><div><span class="pulse-eyebrow">Import Center · Completed</span><h1>Import result</h1><p>{{ batch.filename }} · {{ batch.applied_at|date:'d M Y H:i' }}</p></div><a class="btn btn-primary" href="{% url 'project_pulse:global_import_center' %}">Import Center</a></section>
+<section class="pulse-panel"><div class="pulse-table-wrap"><table class="pulse-table"><thead><tr><th>Project</th><th>Worksheets</th><th>Mode</th><th>Created</th><th>Updated</th><th>Retained</th><th>Skipped</th></tr></thead><tbody>{% for row in batch.summary.projects %}<tr><td><a href="{% url 'project_pulse:work_progress' row.project_code %}">{{ row.project_code }}</a></td><td>{{ row.worksheets }}</td><td>{{ row.mode }}</td><td>{{ row.created }}</td><td>{{ row.updated }}</td><td>{{ row.unchanged }}</td><td>{{ row.skipped }}</td></tr>{% endfor %}</tbody></table></div>{% if batch.summary.excluded %}<p>Excluded: {{ batch.summary.excluded|join:', ' }}</p>{% endif %}</section>
+{% endblock %}

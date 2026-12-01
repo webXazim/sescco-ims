@@ -1,0 +1,11 @@
+{% extends 'project_pulse/base.html' %}
+{% block content %}
+<section class="pulse-page-head"><div><span class="pulse-eyebrow">Confidential · Project financials</span><h1>Financial overview</h1><p>{{ project.name }} · Approved Project Pulse records only. Excludes Payroll and Inventory.</p></div><div class="pulse-page-actions"><a class="btn" href="{% url 'project_pulse:finance_portfolio' %}">Company financials</a><a class="btn" href="{% url 'project_pulse:financials' project.code %}">Contracts &amp; forecasts</a></div></section>
+{% include 'project_pulse/finance_totals.html' %}
+<section class="pulse-panel pulse-finance-followup"><div class="pulse-panel-head"><div><h2>Financial review</h2><p>Check outstanding obligations and update estimates before making decisions.</p></div></div>
+  {% if position.forecast_date %}<p>Latest approved forecast: {{ position.forecast_date|date:'d M Y' }} · Remaining estimate SAR {{ position.remaining|floatformat:'2g' }} · Approved final-cost baseline SAR {{ position.forecast_final_cost|floatformat:'2g' }}.</p>{% endif %}
+  {% if position.forecast_stale %}<p class="pulse-footnote">Reforecast required: approved actual expenses or contract revisions have changed.</p>{% endif %}
+  {% if position.forecast_commitment_shortfall %}<p class="pulse-footnote">Remaining estimate is below outstanding commitments. Review the remaining cost estimate; commitments should be included in it, not added twice.</p>{% endif %}
+  <div class="pulse-page-actions"><a class="btn" href="{% url 'project_pulse:budgets' project.code %}">Budgets</a><a class="btn" href="{% url 'project_pulse:commitments' project.code %}">Cost commitments</a><a class="btn" href="{% url 'project_pulse:expenses' project.code %}">Expenses &amp; payments</a>{% if billing_visible %}<a class="btn" href="{% url 'project_pulse:billing' project.code %}">Client billing</a>{% endif %}</div>
+</section>
+{% endblock %}

@@ -280,7 +280,7 @@ class PulseProgressTests(TestCase):
         self.client.force_login(self.user)
         url = reverse("project_pulse:task_progress_update", args=[self.project.code, task.pk])
         for bad in ({"status": "auto"}, {"progress_percent": "101"},
-                    {"progress_percent": "-1"}, {"progress_percent": "3.5"},
+                    {"progress_percent": "-1"}, {"progress_percent": "3.555"},
                     {"progress_percent": "100", "status": "blocked"}):
             with self.subTest(bad=bad):
                 self.assertEqual(self.client.post(url, bad).status_code, 302)
@@ -310,3 +310,24 @@ class PulseProgressTests(TestCase):
         self.assertContains(self.client.get(reverse("project_pulse:tasks", args=[self.project.code])), "0%")
         self.assertFalse(hasattr(task, "expense"))
         self.assertFalse(hasattr(category, "approved_budget"))
+
+    def test_decimal_quantity_and_provenance_u02(self):
+        task = self.task(self.category())
+        record_progress(actor=self.owner, project_id=self.project.pk, task_id=task.pk,
+                        progress_percent='54.80')
+        task.refresh_from_db()
+        self.assertEqual(task.progress_percent, Decimal('54.80'))
+        self.assertEqual(task.import_provenance['manual']['progress_percent']['value'], 54.8)
+        record_progress(actor=self.owner, project_id=self.project.pk, task_id=task.pk,
+                        progress_percent=None, tracking_method='quantity', completed_quantity=10)
+        task.refresh_from_db()
+        self.assertFalse(task.progress_known)
+        projects, _ = calculate_progress([self.project.pk])
+        self.assertEqual(projects[self.project.pk]['task_count'], 1)
+        self.assertEqual(projects[self.project.pk]['unknown_works'], 1)
+        self.assertFalse(projects[self.project.pk]['has_work'])
+        record_progress(actor=self.owner, project_id=self.project.pk, task_id=task.pk,
+                        progress_percent=None, tracking_method='quantity', completed_quantity=10, planned_quantity=40)
+        task.refresh_from_db()
+        self.assertTrue(task.progress_known)
+        self.assertEqual(task.progress_percent, Decimal('25.00'))

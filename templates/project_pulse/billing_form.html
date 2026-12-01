@@ -1,0 +1,9 @@
+{% extends 'project_pulse/base.html' %}
+{% block content %}
+<section class="pulse-page-head"><div><span class="pulse-eyebrow">Restricted commercial workspace · SAR</span><h1>{{ heading }}</h1><p>{{ project.name }} · Record amounts from the actual client documents. Do not enter cumulative IPC values; enter only the incremental amount for this period.</p></div><a class="btn" href="{% url 'project_pulse:billing' project.code %}">Back to billing</a></section>
+{% if record %}<section class="pulse-panel"><div class="pulse-panel-head"><div><h2>{{ record.reference }}</h2><p>Recorded amount SAR {{ record.amount|floatformat:2 }} · {{ record.get_status_display }}</p><p>{{ record.reason }}</p></div></div></section>{% endif %}
+<section class="pulse-panel"><form method="post" class="pulse-form">{% csrf_token %}
+{% if form.non_field_errors %}<div class="pulse-form-errors">{{ form.non_field_errors }}</div>{% endif %}
+{% for field in form %}<label class="pulse-form-field"><span>{{ field.label }}</span>{{ field }}{% if field.help_text %}<small class="pulse-muted">{{ field.help_text }}</small>{% endif %}{% if field.errors %}<small class="pulse-form-errors">{{ field.errors }}</small>{% endif %}</label>{% endfor %}
+<div class="pulse-page-actions"><button type="submit" class="btn btn-primary">{% if review %}Confirm review decision{% else %}Submit for approval{% endif %}</button><a class="btn" href="{% url 'project_pulse:billing' project.code %}">Cancel</a></div></form></section>
+{% endblock %}

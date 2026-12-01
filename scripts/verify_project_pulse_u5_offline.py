@@ -74,7 +74,7 @@ def expect_raise(u, phrase):
 check('More than one worksheet rejected',lambda:expect_raise(workbook(('A',[(1,'A','EA',1,0)]),other=True),'exactly one worksheet'))
 check('Negative completion rejected',lambda:expect_error(workbook(('A',[(1,'Work','EA',1,-1)])),'between 0 and 100'))
 check('Over-100 completion rejected',lambda:expect_error(workbook(('A',[(1,'Work','EA',1,101)])),'between 0 and 100'))
-check('Fractional whole-number progress rejected',lambda:expect_error(workbook(('A',[(1,'Work','EA',1,35.2)])),'whole percentage'))
+check('Excess precision rejected',lambda:expect_error(workbook(('A',[(1,'Work','EA',1,35.222)])),'two decimal places'))
 check('Non-numeric completion rejected',lambda:expect_error(workbook(('A',[(1,'Work','EA',1,'unknown')])),'must be numeric'))
 check('Negative quantity rejected',lambda:expect_error(workbook(('A',[(1,'Work','EA',-5,0)])),'nonnegative'))
 check('Duplicate category codes do not merge silently',lambda:expect_error(workbook(('Mechanical & HVAC',[(1,'Work','EA',1,0)]),('Mechanical HVAC',[(2,'Next','EA',2,0)])),'conflicts'))

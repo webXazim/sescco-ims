@@ -15,7 +15,7 @@ from apps.core.services.audit import record_audit_event
 from apps.projects.models import Project
 
 from .models import (PulseExpenseCategory, PulseExpenseEntry, PulseExpenseChange, PulseTask,
-                     PulseExpensePayment, PulseExpenseAttachment)
+                     PulseExpensePayment, PulseExpenseAttachment, PulseWorkCategory, PulseCostCommitment)
 from .private_storage import validate_expense_evidence
 from apps.accounts.roles import AccessRole
 from pathlib import Path
@@ -57,6 +57,8 @@ def _audit(project, actor, action, row, request=None, **metadata):
 def _snapshot(row):
     return {
         "task_id": row.task_id,
+        "work_category_id": row.work_category_id,
+        "commitment_id": row.commitment_id,
         "expense_category_id": row.expense_category_id,
         "description": row.description,
         "amount_sar": str(row.amount),
@@ -74,6 +76,8 @@ def _snapshot(row):
 
 
 def _expense_task(project, task_id, *, editable=True):
+    if task_id == 0:
+        return None
     task = get_object_or_404(PulseTask.objects.select_for_update().select_related("category"),
                              pk=task_id, category__project=project)
     if editable and (task.archived_at or task.category.archived_at):
@@ -122,7 +126,7 @@ def save_expense(*, actor, project_id, task_id, data, expense_id=None, request=N
         row = PulseExpenseEntry(task=task, recorded_by=actor)
     else:
         row = get_object_or_404(PulseExpenseEntry.objects.select_for_update().filter(
-            task=task), pk=expense_id)
+            task=task, expense_category__project=project), pk=expense_id)
         if row.voided_at:
             raise ValidationError("Voided expenses cannot be modified. Record a correction as a new entry.")
         if row.approval_status not in (row.ApprovalStatus.DRAFT, row.ApprovalStatus.REJECTED):
@@ -145,6 +149,26 @@ def save_expense(*, actor, project_id, task_id, data, expense_id=None, request=N
         if key in data:
             setattr(row, key, data[key])
     row.expense_category = category
+    if not task:
+        selected = data.get("work_category", row.work_category_id)
+        selected = getattr(selected, "pk", selected)
+        work_category = None
+        if selected:
+            work_category = get_object_or_404(PulseWorkCategory.objects.select_for_update(), pk=selected, project=project)
+            if work_category.archived_at:
+                raise ValidationError("Choose an active work category.")
+        row.work_category = work_category
+    elif data.get("work_category"):
+        raise ValidationError("A task expense cannot also have a separate category allocation.")
+    if "commitment" in data:
+        if not membership_has_permission(actor, AccessPermission.PULSE_BUDGETS_VIEW):
+            raise PermissionDenied("Commitment allocation requires budget access.")
+        selected = data["commitment"]
+        selected = getattr(selected, "pk", selected)
+        commitment = get_object_or_404(PulseCostCommitment.objects.select_for_update(), pk=selected, project=project) if selected else None
+        if commitment and commitment.closed_at and commitment.pk != row.commitment_id:
+            raise ValidationError("This commitment is closed.")
+        row.commitment = commitment
     if expense_id and row.approval_status == row.ApprovalStatus.REJECTED:
         row.approval_status = row.ApprovalStatus.DRAFT
         row.review_note = ""
@@ -157,7 +181,7 @@ def save_expense(*, actor, project_id, task_id, data, expense_id=None, request=N
         before=previous, after=_snapshot(row), changed_by=actor,
     )
     _audit(project, actor, "pulse.expense.updated" if expense_id else "pulse.expense.recorded",
-           row, request, task_id=task.pk, expense_category_id=category.pk)
+           row, request, task_id=task.pk if task else None, expense_category_id=category.pk)
     return row
 
 
@@ -165,7 +189,7 @@ def save_expense(*, actor, project_id, task_id, data, expense_id=None, request=N
 def void_expense(*, actor, project_id, task_id, expense_id, reason, request=None):
     project = _project(actor, project_id, AccessPermission.PULSE_EXPENSES_MANAGE)
     task = _expense_task(project, task_id)
-    row = get_object_or_404(PulseExpenseEntry.objects.select_for_update(), pk=expense_id, task=task)
+    row = get_object_or_404(PulseExpenseEntry.objects.select_for_update(), pk=expense_id, task=task, expense_category__project=project)
     if row.voided_at:
         raise ValidationError("Expense already voided.")
     reason = " ".join((reason or "").split())
@@ -183,7 +207,7 @@ def void_expense(*, actor, project_id, task_id, expense_id, reason, request=None
     row.save()
     PulseExpenseChange.objects.create(entry=row, action="voided", before=previous,
                                       after=_snapshot(row), changed_by=actor)
-    _audit(project, actor, "pulse.expense.voided", row, request, task_id=task.pk)
+    _audit(project, actor, "pulse.expense.voided", row, request, task_id=task.pk if task else None)
     return row
 
 
@@ -194,23 +218,24 @@ def expense_rollups(project):
     Finance screens must explicitly differentiate them from approved expense amounts.
     Never expose these results outside finance permissions.
     """
-    rows = PulseExpenseEntry.objects.filter(task__category__project=project, voided_at__isnull=True)
+    rows = PulseExpenseEntry.objects.filter(expense_category__project=project, voided_at__isnull=True).annotate(allocation_id=Coalesce("task__category_id", "work_category_id")).order_by()
     total = rows.aggregate(amount=Sum("amount"))["amount"] or Decimal("0.00")
     by_task = {r["task_id"]: r["amount"] for r in rows.values("task_id").annotate(amount=Sum("amount"))}
-    by_work_category = {r["task__category_id"]: r["amount"] for r in rows.values("task__category_id").annotate(amount=Sum("amount"))}
+    by_work_category = {r["allocation_id"]: r["amount"] for r in rows.values("allocation_id").annotate(amount=Sum("amount"))}
     by_expense_category = list(rows.values("expense_category_id", "expense_category__name")
                                .annotate(amount=Sum("amount")).order_by("expense_category__name"))
     approved = rows.filter(approval_status=PulseExpenseEntry.ApprovalStatus.APPROVED)
     pending = rows.filter(approval_status=PulseExpenseEntry.ApprovalStatus.PENDING)
-    paid = PulseExpensePayment.objects.filter(entry__task__category__project=project, voided_at__isnull=True,
+    paid = PulseExpensePayment.objects.filter(entry__expense_category__project=project, voided_at__isnull=True,
                                              entry__voided_at__isnull=True,
                                              entry__approval_status=PulseExpenseEntry.ApprovalStatus.APPROVED)
     return {
+        "overhead_approved": approved.filter(task__isnull=True, work_category__isnull=True).aggregate(amount=Sum("amount"))["amount"] or Decimal("0.00"),
         "total": total, "by_task": by_task, "by_work_category": by_work_category,
         "by_expense_category": by_expense_category,
         "approved_total": approved.aggregate(amount=Sum("amount"))["amount"] or Decimal("0.00"),
         "approved_by_task": {r["task_id"]: r["amount"] for r in approved.values("task_id").annotate(amount=Sum("amount"))},
-        "approved_by_work_category": {r["task__category_id"]: r["amount"] for r in approved.values("task__category_id").annotate(amount=Sum("amount"))},
+        "approved_by_work_category": {r["allocation_id"]: r["amount"] for r in approved.values("allocation_id").annotate(amount=Sum("amount"))},
         "approved_by_expense_category": list(approved.values("expense_category_id", "expense_category__name")
             .annotate(amount=Sum("amount")).order_by("expense_category__name")),
         "pending_total": pending.aggregate(amount=Sum("amount"))["amount"] or Decimal("0.00"),
@@ -223,7 +248,9 @@ def submit_expense(*, actor, project_id, task_id, expense_id, request=None):
     """The recorder submits a draft; pending entries cannot be changed silently."""
     project = _project(actor, project_id, AccessPermission.PULSE_EXPENSES_MANAGE)
     task = _expense_task(project, task_id)
-    row = get_object_or_404(PulseExpenseEntry.objects.select_for_update(), pk=expense_id, task=task)
+    row = get_object_or_404(PulseExpenseEntry.objects.select_for_update(), pk=expense_id, task=task, expense_category__project=project)
+    if row.work_category_id and row.work_category.archived_at:
+        raise ValidationError("Restore the work category before submitting its expense.")
     if row.voided_at or row.approval_status != row.ApprovalStatus.DRAFT:
         raise ValidationError("Only non-voided draft expenses can be submitted.")
     before = _snapshot(row)
@@ -240,7 +267,7 @@ def submit_expense(*, actor, project_id, task_id, expense_id, request=None):
 def review_expense(*, actor, project_id, task_id, expense_id, approve, note="", request=None):
     project = _project(actor, project_id, AccessPermission.PULSE_EXPENSES_APPROVE)
     task = _expense_task(project, task_id, editable=False)
-    row = get_object_or_404(PulseExpenseEntry.objects.select_for_update(), pk=expense_id, task=task)
+    row = get_object_or_404(PulseExpenseEntry.objects.select_for_update(), pk=expense_id, task=task, expense_category__project=project)
     if row.voided_at or row.approval_status != row.ApprovalStatus.PENDING:
         raise ValidationError("Only non-voided pending expenses can be reviewed.")
     if actor.pk == row.recorded_by_id and actor.role != AccessRole.OWNER:
@@ -277,7 +304,7 @@ def record_expense_payment(*, actor, project_id, task_id, expense_id, data, requ
     if project.archived_at or project.status == Project.Status.ARCHIVED:
         raise ValidationError("Payments cannot be changed for archived projects.")
     task = _expense_task(project, task_id, editable=False)
-    row = get_object_or_404(PulseExpenseEntry.objects.select_for_update(), pk=expense_id, task=task)
+    row = get_object_or_404(PulseExpenseEntry.objects.select_for_update(), pk=expense_id, task=task, expense_category__project=project)
     if row.voided_at or row.approval_status != row.ApprovalStatus.APPROVED:
         raise ValidationError("Only approved, non-voided expenses may have payments.")
     amount = _payment_amount(data.get("amount"))
@@ -299,7 +326,7 @@ def void_expense_payment(*, actor, project_id, task_id, expense_id, payment_id, 
     if project.archived_at or project.status == Project.Status.ARCHIVED:
         raise ValidationError("Payments cannot be changed for archived projects.")
     task = _expense_task(project, task_id, editable=False)
-    row = get_object_or_404(PulseExpenseEntry.objects.select_for_update(), pk=expense_id, task=task)
+    row = get_object_or_404(PulseExpenseEntry.objects.select_for_update(), pk=expense_id, task=task, expense_category__project=project)
     payment = get_object_or_404(PulseExpensePayment.objects.select_for_update(), pk=payment_id, entry=row)
     if payment.voided_at:
         raise ValidationError("Payment is already voided.")
@@ -318,7 +345,7 @@ def void_expense_payment(*, actor, project_id, task_id, expense_id, payment_id, 
 def upload_expense_attachment(*, actor, project_id, task_id, expense_id, upload, request=None):
     project = _project(actor, project_id, AccessPermission.PULSE_EXPENSE_ATTACHMENTS_MANAGE)
     task = _expense_task(project, task_id, editable=False)
-    row = get_object_or_404(PulseExpenseEntry.objects.select_for_update(), pk=expense_id, task=task)
+    row = get_object_or_404(PulseExpenseEntry.objects.select_for_update(), pk=expense_id, task=task, expense_category__project=project)
     if row.voided_at:
         raise ValidationError("Voided expenses cannot receive attachments.")
     validate_expense_evidence(upload)

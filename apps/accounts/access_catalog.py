@@ -131,6 +131,10 @@ class AccessPermission(StrEnum):
     PULSE_FORECASTS_APPROVE = "pulse.forecasts.approve"
     PULSE_REPORTS_VIEW = "pulse.reports.view"
     PULSE_REPORTS_EXPORT = "pulse.reports.export"
+    PULSE_BILLING_VIEW = "pulse.billing.view"
+    PULSE_BILLING_MANAGE = "pulse.billing.manage"
+    PULSE_BILLING_APPROVE = "pulse.billing.approve"
+    PULSE_GLOBAL_IMPORT_MANAGE = "pulse.global_import.manage"
 
     # Reference-only Sourcing Directory. These permissions never imply Inventory,
     # Payroll, Projects, Documents or Accounting authority.
@@ -178,6 +182,10 @@ _PERMISSION_LABELS.update({
     AccessPermission.PULSE_FORECASTS_APPROVE: "Project Pulse · Forecasts / Approve",
     AccessPermission.PULSE_REPORTS_VIEW: "Project Pulse · Reports / View",
     AccessPermission.PULSE_REPORTS_EXPORT: "Project Pulse · Reports / Export",
+    AccessPermission.PULSE_BILLING_VIEW: "Project Pulse · Client Billing / View",
+    AccessPermission.PULSE_BILLING_MANAGE: "Project Pulse · Client Billing / Submit",
+    AccessPermission.PULSE_BILLING_APPROVE: "Project Pulse · Client Billing / Approve",
+    AccessPermission.PULSE_GLOBAL_IMPORT_MANAGE: "Project Pulse · Global Import / Manage",
     AccessPermission.SOURCING_VENDORS_VIEW: "Vendor Sourcing · View",
     AccessPermission.SOURCING_VENDORS_MANAGE: "Vendor Sourcing · Edit",
     AccessPermission.SOURCING_MANPOWER_VIEW: "Manpower Sourcing · View",

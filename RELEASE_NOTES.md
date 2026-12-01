@@ -1,3 +1,69 @@
+# SESCCO IMS v1.0.143 — Project Pulse global upgrade 12/12
+
+Final release candidate: bounded owner-only update-import reversal, preview retention cleanup and staging acceptance gate. Migration project_pulse 0016 required. Production certification remains pending. See `docs/releases/project-pulse/PROJECT_PULSE_GLOBAL_UPGRADE_12.md`.
+
+---
+
+# SESCCO IMS v1.0.142 — Project Pulse global upgrade 11/12
+
+Centralized permission-scoped approvals with pending counters; six consolidated report types and XLSX/PDF exports. Applied import history; safe rollback deferred pending batch-bound undo journal. No new migrations. Runtime acceptance pending. See `docs/releases/project-pulse/PROJECT_PULSE_GLOBAL_UPGRADE_11.md`.
+
+---
+
+# SESCCO IMS v1.0.141 — Project Pulse global upgrade 10/12
+
+Confidential project and portfolio financial dashboards, filtered scope totals, billing and cost reconciliation, forecast coverage and stale/commitment warnings. No new migrations. Runtime acceptance pending. See `docs/releases/project-pulse/PROJECT_PULSE_GLOBAL_UPGRADE_10.md`.
+
+---
+
+# SESCCO IMS v1.0.140 — Project Pulse global upgrade 09/12
+
+Client invoice/IPC certification, retention releases, advances, collections and approved full receipt reversals. Dedicated billing permissions. Migrations accounts 0027 and project_pulse 0015 required. Runtime acceptance pending. See `docs/releases/project-pulse/PROJECT_PULSE_GLOBAL_UPGRADE_09.md`.
+
+---
+
+# SESCCO IMS v1.0.139 — Project Pulse global upgrade 08/12
+
+Project, category and work expenses; overhead budgets, bulk proposals, cost commitments and approved-cost balances. Migrations 0013 and 0014 required. Runtime acceptance pending. See `docs/releases/project-pulse/PROJECT_PULSE_GLOBAL_UPGRADE_08.md`.
+
+---
+
+# SESCCO IMS v1.0.138 — Project Pulse global upgrade 07/12
+
+Expandable work categories, inline and bulk progress updates, issue filtering, independent notes and audited stale-write protection. No new migration; runtime acceptance pending. See `docs/releases/project-pulse/PROJECT_PULSE_GLOBAL_UPGRADE_07.md`.
+
+---
+
+# SESCCO IMS v1.0.137 — Project Pulse global upgrade 06/12
+
+Persistent project navigation, scoped project search, consolidated work/finance tabs, compact tables and mobile drawer. No new migration; runtime acceptance pending. See `docs/releases/project-pulse/PROJECT_PULSE_GLOBAL_UPGRADE_06.md`.
+
+---
+
+# SESCCO IMS v1.0.136 — Project Pulse global upgrade 05/12
+
+Round-trip project/global Excel templates, scoped stable work IDs, saved personal worksheet mappings and bulk conflict choices. Migration project_pulse 0012 required; runtime acceptance pending. See `docs/releases/project-pulse/PROJECT_PULSE_GLOBAL_UPGRADE_05.md`.
+
+---
+
+# SESCCO IMS v1.0.135 — Project Pulse global upgrade 04/12
+
+Secure global workbook import center, project mapping, per-project protected reimport modes and atomic commit. Migrations accounts 0026 and project_pulse 0011 required; runtime acceptance pending. See `docs/releases/project-pulse/PROJECT_PULSE_GLOBAL_UPGRADE_04.md`.
+
+---
+
+# SESCCO IMS v1.0.134 — Project Pulse global upgrade 03/12
+
+Shared workbook normalization, merged notes, section detection, three-way comparison and selective reimport. No new migration. Django runtime acceptance pending. See `docs/releases/project-pulse/PROJECT_PULSE_GLOBAL_UPGRADE_03.md`.
+
+---
+
+# SESCCO IMS v1.0.133 — Project Pulse global upgrade 02/12
+
+Decimal progress, quantity measurement, independent issues and remarks, field provenance, and protected reimport. Migration 0010 required; staging acceptance pending. See `docs/releases/project-pulse/PROJECT_PULSE_GLOBAL_UPGRADE_02.md`.
+
+---
+
 # SESCCO IMS v1.0.128 — Project Pulse Execution Schedule
 
 Category-based work-execution tracking, 0%-by-default execution categories, one-click complete/reopen, project-scoped navigation, terminology cleanup, and status-based progress reports. Existing expenses, budget/contract approval histories and separate Inventory/Payroll remain intact. No new database migrations. See `docs/releases/project-pulse/PROJECT_PULSE_EXECUTION_SCHEDULE_V1_0_128.md`. Runtime Django/PostgreSQL testing is pending.

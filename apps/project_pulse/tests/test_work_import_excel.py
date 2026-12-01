@@ -156,7 +156,7 @@ class ExcelWorkImportTests(TestCase):
         task.refresh_from_db()
         self.assertEqual((task.progress_percent, task.title), (65, "AVC panels"))
 
-    def test_explicit_change_to_blank_percent_resets_to_zero_with_history(self):
+    def test_explicit_blank_percent_preserves_existing_progress(self):
         self.upload()
         self.apply(self.latest())
         task = PulseTask.objects.get(category__project=self.project, category__name="Power Transformer", serial_number="2")
@@ -165,11 +165,11 @@ class ExcelWorkImportTests(TestCase):
         ])])
         self.upload(new_file)
         batch = self.latest()
-        self.assertEqual(batch.preview_data["items"][0]["kind"], "changed")
-        self.assertEqual(self.apply(batch, {"decision_0": "all"}).status_code, 302)
+        self.assertEqual(batch.preview_data["items"][0]["kind"], "unchanged")
+        self.assertEqual(self.apply(batch).status_code, 302)
         task.refresh_from_db()
-        self.assertEqual((task.progress_percent, task.status), (0, PulseTask.Status.NOT_STARTED))
-        self.assertEqual(PulseProgressUpdate.objects.filter(task=task).count(), 2)
+        self.assertEqual((task.progress_percent, task.status), (35, PulseTask.Status.IN_PROGRESS))
+        self.assertEqual(PulseProgressUpdate.objects.filter(task=task).count(), 1)
 
     def test_details_only_preserves_progress(self):
         self.upload()
@@ -183,6 +183,34 @@ class ExcelWorkImportTests(TestCase):
         work = PulseTask.objects.get(category__project=self.project, category__name="Power Transformer", serial_number="2")
         self.assertEqual((work.title, work.progress_percent, str(work.quantity)), ("Changed title", 35, "8.0000"))
         self.assertEqual(PulseProgressUpdate.objects.filter(task=work).count(), 1)
+
+    def test_bulk_new_only_keeps_manual_edits_and_creates_new_work(self):
+        self.upload()
+        self.apply(self.latest())
+        task = PulseTask.objects.get(category__project=self.project, category__name="Power Transformer", serial_number="2")
+        record_progress(actor=self.owner, project_id=self.project.pk, task_id=task.pk,
+                        progress_percent=65, status="auto")
+        self.upload(build_file(sections=[("Power Transformer", [
+            (2, "AVC panels updated", "EA", 4, 40), (3, "New work", "EA", 1, 0),
+        ])]))
+        batch = self.latest()
+        self.assertContains(self.client.get(reverse("project_pulse:works_import_preview", args=[self.project.code, batch.pk])), "Import new only")
+        self.apply(batch, {"import_mode": "new_only", "decision_0": "all"})
+        task.refresh_from_db()
+        self.assertEqual((task.progress_percent, task.title), (65, "AVC panels"))
+        self.assertTrue(PulseTask.objects.filter(category=task.category, serial_number="3").exists())
+
+    def test_bulk_replace_preserves_blank_progress_and_identity(self):
+        self.upload()
+        self.apply(self.latest())
+        task = PulseTask.objects.get(category__project=self.project, category__name="Power Transformer", serial_number="2")
+        record_progress(actor=self.owner, project_id=self.project.pk, task_id=task.pk,
+                        progress_percent=65, status="auto")
+        self.upload(build_file(sections=[("Power Transformer", [(2, "Updated title", "EA", 4, None)])]))
+        self.apply(self.latest(), {"import_mode": "replace"})
+        task.refresh_from_db()
+        self.assertEqual((task.progress_percent, task.title), (65, "Updated title"))
+        self.assertEqual(PulseTask.objects.filter(category=task.category, serial_number="2").count(), 1)
 
     def test_reupload_same_workbook_is_idempotent(self):
         self.upload()
@@ -278,7 +306,7 @@ class ExcelWorkImportTests(TestCase):
             serial_number="1.1",
         )
         self.assertEqual(task.progress_percent, 50)
-        self.assertIn("One basin complete", task.description)
+        self.assertIn("One basin complete", task.remarks)
         self.assertEqual(task.unit, "")
         self.assertIsNone(task.quantity)
         event = AuditEvent.objects.get(
@@ -302,7 +330,7 @@ class ExcelWorkImportTests(TestCase):
         self.assertEqual(item["kind"], "changed")
         self.assertNotIn("unit", item["changes"])
         self.assertNotIn("quantity", item["changes"])
-        self.assertIn("description", item["changes"])
+        self.assertIn("issues", item["changes"])
         self.assertEqual(self.apply(batch, {"decision_0": "all"}).status_code, 302)
         task = PulseTask.objects.get(
             category__project=self.project,
@@ -312,7 +340,7 @@ class ExcelWorkImportTests(TestCase):
         self.assertEqual(task.unit, "EA")
         self.assertEqual(str(task.quantity), "7.0000")
         self.assertEqual(task.progress_percent, 50)
-        self.assertIn("Inspection pending", task.description)
+        self.assertIn("Inspection pending", task.issues)
 
     def test_multi_sheet_report_requires_a_sheet_matching_selected_project(self):
         response = self.upload(build_progress_report(project_sheet="Different Project"))
@@ -327,3 +355,26 @@ class ExcelWorkImportTests(TestCase):
         response = self.upload()
         self.assertContains(response, "Assign its SN manually")
         self.assertFalse(PulseWorkImportBatch.objects.exists())
+
+    def test_smart_merge_preserves_manual_progress_and_updates_clean_title(self):
+        self.upload()
+        self.apply(self.latest())
+        task = PulseTask.objects.get(category__project=self.project, category__name="Power Transformer", serial_number="2")
+        record_progress(actor=self.owner, project_id=self.project.pk, task_id=task.pk,
+                        progress_percent=65, status="auto")
+        self.upload(build_file(sections=[("Power Transformer", [(2, "Updated title", "EA", 4, 40)])]))
+        batch = self.latest()
+        self.assertEqual(batch.preview_data["protected_count"], 1)
+        self.assertEqual(self.apply(batch, {"import_mode": "smart"}).status_code, 302)
+        task.refresh_from_db()
+        self.assertEqual((task.title, task.progress_percent), ("Updated title", 65))
+        self.assertIn("progress_percent", task.import_provenance["manual"])
+
+    def test_explicit_field_only_preserves_other_fields(self):
+        self.upload()
+        self.apply(self.latest())
+        task = PulseTask.objects.get(category__project=self.project, category__name="Power Transformer", serial_number="2")
+        self.upload(build_file(sections=[("Power Transformer", [(2, "Updated title", "EA", 9, 40)])]))
+        self.assertEqual(self.apply(self.latest(), {"decision_0": "fields:title"}).status_code, 302)
+        task.refresh_from_db()
+        self.assertEqual((task.title, task.progress_percent, str(task.quantity)), ("Updated title", 35, "4.0000"))

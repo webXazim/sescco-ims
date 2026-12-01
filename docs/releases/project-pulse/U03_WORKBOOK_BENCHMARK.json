@@ -1,0 +1,82 @@
+{
+  "source": "Work Progress report.xlsx",
+  "sha256": "6dbcbe5c6afde59723b77ec6fcc32433ac2946a708dd6dae12cd88fcb37069b5",
+  "works": 878,
+  "validation_ready_works": 771,
+  "offline_tests_passed": 30,
+  "django_runtime_tested": false,
+  "sheets": [
+    {
+      "sheet": "EPCC Water Tank",
+      "layout": "work_progress_report",
+      "works": 23,
+      "categories": 5,
+      "sections": 0,
+      "validation_messages": 0,
+      "measurement_rows": 0
+    },
+    {
+      "sheet": "Chicken Farm",
+      "layout": "work_progress_report",
+      "works": 523,
+      "categories": 57,
+      "sections": 0,
+      "validation_messages": 0,
+      "measurement_rows": 0
+    },
+    {
+      "sheet": "ARAMCO Shedgum Site",
+      "layout": "work_progress_report",
+      "works": 74,
+      "categories": 12,
+      "sections": 0,
+      "validation_messages": 0,
+      "measurement_rows": 0
+    },
+    {
+      "sheet": "RCC - Substation Civil",
+      "layout": "work_progress_report",
+      "works": 64,
+      "categories": 13,
+      "sections": 0,
+      "validation_messages": 34,
+      "measurement_rows": 0
+    },
+    {
+      "sheet": "RCC - Extra",
+      "layout": "work_progress_report",
+      "works": 43,
+      "categories": 10,
+      "sections": 1,
+      "validation_messages": 12,
+      "measurement_rows": 0
+    },
+    {
+      "sheet": "RCC Electrical",
+      "layout": "work_progress_report",
+      "works": 151,
+      "categories": 13,
+      "sections": 2,
+      "validation_messages": 0,
+      "measurement_rows": 0
+    },
+    {
+      "sheet": "RCC FInishing",
+      "layout": "empty",
+      "works": 0,
+      "categories": 0,
+      "sections": 0,
+      "validation_messages": 1,
+      "measurement_rows": 0
+    },
+    {
+      "sheet": "Diriyah",
+      "layout": "quantity_history",
+      "works": 0,
+      "categories": 0,
+      "sections": 0,
+      "validation_messages": 1,
+      "measurement_rows": 5
+    }
+  ]
+}

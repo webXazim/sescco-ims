@@ -4,6 +4,7 @@ This service never reads or writes Payroll or Inventory records. All budget data
 remains confidential to users with explicit budget-view permission.
 """
 from decimal import Decimal, InvalidOperation
+from types import SimpleNamespace
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -65,19 +66,19 @@ def _audit(project, actor, action, revision, request=None):
 @transaction.atomic
 def propose_budget(*, actor, project_id, category_id, amount, reason, request=None):
     project = _authorized(actor, project_id, AccessPermission.PULSE_BUDGETS_MANAGE, writable=True)
-    category = get_object_or_404(PulseWorkCategory.objects.select_for_update(), pk=category_id, project=project)
-    if category.archived_at:
+    category = get_object_or_404(PulseWorkCategory.objects.select_for_update(), pk=category_id, project=project) if category_id else None
+    if category and category.archived_at:
         raise ValidationError("Restore this work category before proposing a budget.")
     amount = _amount(amount)
     reason = " ".join((reason or "").split())
     if not reason or len(reason) > 500:
         raise ValidationError("Enter a budget reason (up to 500 characters).")
-    rows = PulseBudgetRevision.objects.filter(category=category)
+    rows = PulseBudgetRevision.objects.filter(project=project, category=category)
     if rows.filter(status=PulseBudgetRevision.Status.PENDING).exists():
         raise ValidationError("This category already has a pending budget revision; review it first.")
     latest = rows.order_by("-revision_number").values_list("revision_number", flat=True).first() or 0
     revision = PulseBudgetRevision(
-        category=category, revision_number=latest + 1, amount=amount,
+        project=project, category=category, revision_number=latest + 1, amount=amount,
         reason=reason, submitted_by=actor,
     )
     revision.save()
@@ -89,10 +90,10 @@ def propose_budget(*, actor, project_id, category_id, amount, reason, request=No
 def review_budget(*, actor, project_id, revision_id, approve, note="", request=None):
     project = _authorized(actor, project_id, AccessPermission.PULSE_BUDGETS_APPROVE, writable=True)
     revision = get_object_or_404(
-        PulseBudgetRevision.objects.select_for_update().select_related("category", "submitted_by"),
-        pk=revision_id, category__project=project,
+        PulseBudgetRevision.objects.select_for_update().select_related("submitted_by"),
+        pk=revision_id, project=project,
     )
-    if revision.category.archived_at:
+    if revision.category_id and revision.category.archived_at:
         raise ValidationError("Restore the work category before reviewing its budget.")
     if revision.status != PulseBudgetRevision.Status.PENDING:
         raise ValidationError("Only pending budget revisions can be reviewed.")
@@ -118,7 +119,7 @@ def budget_rollups(project):
     do not misrepresent their absent budget as an approved zero budget.
     """
     categories = list(PulseWorkCategory.objects.filter(project=project).order_by("sort_order", "name", "pk"))
-    revisions = PulseBudgetRevision.objects.filter(category__project=project).order_by("category_id", "-revision_number")
+    revisions = PulseBudgetRevision.objects.filter(project=project).order_by("category_id", "-revision_number")
     current, pending = {}, {}
     for rev in revisions:
         if rev.status == PulseBudgetRevision.Status.APPROVED and rev.category_id not in current:
@@ -126,6 +127,10 @@ def budget_rollups(project):
         if rev.status == PulseBudgetRevision.Status.PENDING:
             pending[rev.category_id] = rev
 
+    from .commitment_services import commitment_rows
+    committed = {}
+    for obligation in commitment_rows(project):
+        committed[obligation.category_id] = committed.get(obligation.category_id, ZERO) + obligation.outstanding
     expenses = expense_rollups(project)
     actual_by_category = expenses["approved_by_work_category"]
     total_budget = ZERO
@@ -135,10 +140,13 @@ def budget_rollups(project):
     unbudgeted_active = 0
     warning_count = 0
     entries = []
+    if None in current or None in pending or actual_by_category.get(None, ZERO) or committed.get(None, ZERO):
+        categories.append(SimpleNamespace(pk=0, name="Project overhead", archived_at=None))
     for category in categories:
-        rev = current.get(category.pk)
+        key = category.pk or None
+        rev = current.get(key)
         amount = rev.amount if rev else None
-        actual = actual_by_category.get(category.pk, ZERO)
+        actual = actual_by_category.get(key, ZERO)
         remaining = amount - actual if amount is not None else None
         utilization = (actual * Decimal("100.00") / amount).quantize(Decimal("0.01")) if amount else None
         over_budget = amount is not None and actual > amount
@@ -153,13 +161,17 @@ def budget_rollups(project):
         if not rev and category.archived_at is None:
             unbudgeted_active += 1
         entries.append({
-            "category": category, "revision": rev, "pending": pending.get(category.pk),
+            "category": category, "revision": rev, "pending": pending.get(key),
             "amount": amount, "actual": actual, "remaining": remaining,
             "utilization": utilization, "over_budget": over_budget,
+            "committed": committed.get(key, ZERO),
+            "available": remaining - committed.get(key, ZERO) if remaining is not None else None,
         })
     return {
         "rows": entries,
         "approved_budget_total": total_budget,
+        "outstanding_commitments": sum(committed.values(), ZERO),
+        "available_after_commitments": total_budget - expenses["approved_total"] - sum(committed.values(), ZERO),
         "approved_cost_total": expenses["approved_total"],
         "remaining_total": total_budget - expenses["approved_total"],
         # A scoped, meaningful balance that excludes costs of categories where
@@ -170,5 +182,18 @@ def budget_rollups(project):
         "over_budget_count": warning_count,
         "total_category_overrun": overrun_total,
         "is_complete": unbudgeted_active == 0 and unbudgeted_actual_total == ZERO and bool(categories),
-        "category_count": len(categories),
+        "category_count": len([c for c in categories if c.pk]),
+        "has_overhead_row": any(not c.pk for c in categories),
     }
+
+
+@transaction.atomic
+def propose_budgets_bulk(*, actor, project_id, proposals, reason, request=None):
+    """All-or-nothing proposals; blank entries are omitted by the caller."""
+    _authorized(actor, project_id, AccessPermission.PULSE_BUDGETS_MANAGE, writable=True)
+    if not proposals or len(proposals) > 500:
+        raise ValidationError("Select between 1 and 500 budget allocations.")
+    if len({key for key, _ in proposals}) != len(proposals):
+        raise ValidationError("Duplicate budget allocation.")
+    return [propose_budget(actor=actor, project_id=project_id, category_id=key,
+                           amount=value, reason=reason, request=request) for key, value in proposals]

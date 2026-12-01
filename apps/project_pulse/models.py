@@ -101,7 +101,8 @@ class PulseWorkCategory(models.Model):
     project = models.ForeignKey(
         "projects.Project", on_delete=models.PROTECT, related_name="pulse_work_categories"
     )
-    name = models.CharField(max_length=120)
+    name = models.CharField(max_length=500)
+    section = models.CharField(max_length=500, blank=True)
     code = models.SlugField(max_length=120, allow_unicode=True, blank=True)
     description = models.TextField(blank=True)
     sort_order = models.PositiveIntegerField(default=0)
@@ -180,6 +181,9 @@ class PulseWorkImportBatch(models.Model):
     # Validated, normalized rows only; cleared immediately after a successful import.
     preview_data = models.JSONField(default=dict, blank=True)
     preview_expires_at = models.DateTimeField(blank=True, null=True)
+    undo_journal = models.JSONField(default=dict, blank=True)
+    undo_expires_at = models.DateTimeField(blank=True, null=True)
+    reverted_at = models.DateTimeField(blank=True, null=True)
 
     class Meta:
         ordering = ("-created_at", "-pk")
@@ -243,7 +247,13 @@ class PulseTask(models.Model):
     planned_start = models.DateField(blank=True, null=True)
     due_date = models.DateField(blank=True, null=True, db_index=True)
     sort_order = models.PositiveIntegerField(default=0)
-    progress_percent = models.PositiveSmallIntegerField(default=0)
+    progress_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
+    issues = models.TextField(blank=True, max_length=5000)
+    remarks = models.TextField(blank=True, max_length=5000)
+    tracking_method = models.CharField(max_length=12, choices=[("percentage", "Percentage"), ("quantity", "Quantity")], default="percentage")
+    completed_quantity = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True)
+    progress_known = models.BooleanField(default=True)
+    import_provenance = models.JSONField(default=dict, blank=True)
     progress_weight = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("1.00"), help_text="Relative contribution within its work category (not a financial value).")
     archived_at = models.DateTimeField(blank=True, null=True, db_index=True)
     created_by = models.ForeignKey(
@@ -265,6 +275,8 @@ class PulseTask(models.Model):
                 condition=Q(quantity__gte=0) | Q(quantity__isnull=True),
                 name="pulse_task_qty_nonnegative",
             ),
+            models.CheckConstraint(condition=Q(completed_quantity__gte=0) | Q(completed_quantity__isnull=True), name="pulse_task_completed_qty_nonneg"),
+            models.CheckConstraint(condition=Q(progress_known=True) | Q(tracking_method="quantity", progress_percent=0), name="pulse_task_unknown_progress"),
             models.CheckConstraint(condition=Q(progress_weight__gt=0), name="pulse_task_weight_gt_zero"),
             models.CheckConstraint(condition=Q(progress_percent__gte=0, progress_percent__lte=100), name="pulse_task_percent_range"),
             models.CheckConstraint(
@@ -293,6 +305,16 @@ class PulseTask(models.Model):
             errors["title"] = "Work description is required."
         if self.quantity is not None and self.quantity < 0:
             errors["quantity"] = "Work quantity cannot be negative."
+        if self.tracking_method == "quantity":
+            from .importing.provenance import quantity_percent
+            try:
+                expected = quantity_percent(self.quantity, self.completed_quantity)
+                if self.progress_known != (expected is not None) or self.progress_percent != (expected if expected is not None else 0):
+                    errors["progress_percent"] = "Use Update Progress to recalculate quantity-based completion."
+            except ValueError as exc:
+                errors["completed_quantity"] = str(exc)
+        elif not self.progress_known:
+            errors["progress_known"] = "Percentage-based progress must be known."
         if self.progress_weight is not None and self.progress_weight <= 0:
             errors["progress_weight"] = "Task progress weight must be greater than zero."
         if self.progress_percent is not None and not (0 <= self.progress_percent <= 100):
@@ -306,6 +328,8 @@ class PulseTask(models.Model):
         if self.planned_start and self.due_date and self.due_date < self.planned_start:
             errors["due_date"] = "Due date cannot be earlier than the planned start."
         if self.category_id:
+            if self.pk and self.expense_entries.filter(commitment__isnull=False).exclude(commitment__category_id=self.category_id).exists():
+                errors["category"] = "This work has linked records that prevent changing its category."
             if self.last_import_batch_id and self.last_import_batch.project_id != self.category.project_id:
                 errors["last_import_batch"] = "The import batch must belong to this project's works."
             if self.category.archived_at is not None and self.archived_at is None:
@@ -345,8 +369,12 @@ class PulseProgressUpdate(models.Model):
     """Append-only progress history; service controls writes, with audited actor."""
 
     task = models.ForeignKey(PulseTask, on_delete=models.PROTECT, related_name="progress_updates")
-    previous_percent = models.PositiveSmallIntegerField()
-    new_percent = models.PositiveSmallIntegerField()
+    previous_percent = models.DecimalField(max_digits=5, decimal_places=2)
+    new_percent = models.DecimalField(max_digits=5, decimal_places=2)
+    previous_known = models.BooleanField(default=True)
+    new_known = models.BooleanField(default=True)
+    previous_quantity = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True)
+    new_quantity = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True)
     previous_status = models.CharField(max_length=20, choices=PulseTask.Status.choices)
     new_status = models.CharField(max_length=20, choices=PulseTask.Status.choices)
     note = models.TextField(blank=True)
@@ -411,14 +439,57 @@ class PulseExpenseCategory(models.Model):
         return self.name
 
 
+class PulseCostCommitment(models.Model):
+    """Authorized cost commitment, not an incurred expense or payment."""
+    project = models.ForeignKey("projects.Project", on_delete=models.PROTECT, related_name="pulse_commitments")
+    category = models.ForeignKey(PulseWorkCategory, on_delete=models.PROTECT, null=True, blank=True, related_name="cost_commitments")
+    description = models.CharField(max_length=240)
+    supplier_name = models.CharField(max_length=160, blank=True)
+    reference = models.CharField(max_length=120, blank=True)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    recorded_by = models.ForeignKey("accounts.CompanyMembership", on_delete=models.PROTECT, related_name="pulse_commitments_recorded")
+    created_at = models.DateTimeField(auto_now_add=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closed_by = models.ForeignKey("accounts.CompanyMembership", on_delete=models.PROTECT, null=True, blank=True, related_name="pulse_commitments_closed")
+    close_reason = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+        constraints = [models.CheckConstraint(condition=Q(amount__gt=0), name="pulse_commitment_amount_positive")]
+
+    def clean(self):
+        super().clean()
+        if self.category_id and self.category.project_id != self.project_id:
+            raise ValidationError({"category": "Category belongs to another project."})
+        for member in (self.recorded_by if self.recorded_by_id else None, self.closed_by if self.closed_by_id else None):
+            if member and member.company_id != self.project.company_id:
+                raise ValidationError("Commitment user must belong to the project company.")
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            old = type(self).objects.get(pk=self.pk)
+            if old.closed_at or not self.closed_at or any(getattr(old, f) != getattr(self, f) for f in ("project_id", "category_id", "description", "supplier_name", "reference", "amount", "recorded_by_id")):
+                raise ValidationError("Commitments are immutable except for closing the unused balance.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Close a commitment instead of deleting it.")
+
+    def __str__(self):
+        return f"#{self.pk} · {self.description}"
+
+
 class PulseExpenseEntry(models.Model):
-    """Standalone task cost; approval and payment records are separate."""
+    """Standalone project, category or task cost; approval and payment records are separate."""
     class ApprovalStatus(models.TextChoices):
         DRAFT = "draft", "Draft"
         PENDING = "pending", "Pending approval"
         APPROVED = "approved", "Approved"
         REJECTED = "rejected", "Rejected"
-    task = models.ForeignKey(PulseTask, on_delete=models.PROTECT, related_name="expense_entries")
+    task = models.ForeignKey(PulseTask, on_delete=models.PROTECT, related_name="expense_entries", null=True, blank=True)
+    work_category = models.ForeignKey(PulseWorkCategory, on_delete=models.PROTECT, related_name="direct_expense_entries", null=True, blank=True)
+    commitment = models.ForeignKey(PulseCostCommitment, on_delete=models.PROTECT, null=True, blank=True, related_name="incurred_expenses")
     expense_category = models.ForeignKey(PulseExpenseCategory, on_delete=models.PROTECT,
                                          related_name="expense_entries")
     description = models.CharField(max_length=240)
@@ -446,7 +517,8 @@ class PulseExpenseEntry(models.Model):
 
     class Meta:
         ordering = ("-expense_date", "-pk")
-        constraints = [models.CheckConstraint(condition=Q(amount__gt=0), name="pulse_expense_amount_gt_zero")]
+        constraints = [models.CheckConstraint(condition=Q(amount__gt=0), name="pulse_expense_amount_gt_zero"),
+                       models.CheckConstraint(condition=Q(task__isnull=True) | Q(work_category__isnull=True), name="pulse_exp_one_scope")]
         indexes = [
             models.Index(fields=("task", "voided_at"), name="pulse_exp_task_void_idx"),
             models.Index(fields=("expense_category", "expense_date"), name="pulse_exp_cat_date_idx"),
@@ -455,7 +527,21 @@ class PulseExpenseEntry(models.Model):
 
     @property
     def project(self):
-        return self.task.category.project
+        return self.expense_category.project
+
+    @property
+    def route_task_id(self):
+        return self.task_id or 0
+
+    @property
+    def allocation_category(self):
+        return self.task.category if self.task_id else self.work_category
+
+    @property
+    def allocation_label(self):
+        if self.task_id:
+            return f"{self.task.category.name} / {self.task.title}"
+        return self.work_category.name if self.work_category_id else "Project overhead"
 
     def clean(self):
         super().clean()
@@ -465,18 +551,24 @@ class PulseExpenseEntry(models.Model):
             errors["description"] = "Expense description is required."
         if self.amount is None or self.amount <= 0:
             errors["amount"] = "Amount must be greater than zero."
-        if self.task_id and self.expense_category_id:
-            if self.task.category.project_id != self.expense_category.project_id:
+        if self.task_id and self.work_category_id:
+            errors["work_category"] = "Choose a work or a category, not both."
+        if self.expense_category_id:
+            if self.allocation_category and self.allocation_category.project_id != self.expense_category.project_id:
                 errors["expense_category"] = "Expense category belongs to a different project."
             elif self.pk is None and self.expense_category.archived_at is not None:
                 errors["expense_category"] = "Archived expense categories cannot be used for new entries."
-        if self.task_id and self.recorded_by_id and self.recorded_by.company_id != self.task.category.project.company_id:
+        if self.commitment_id and self.expense_category_id:
+            allocation = self.allocation_category
+            if self.commitment.project_id != self.expense_category.project_id or self.commitment.category_id != (allocation.pk if allocation else None):
+                errors["commitment"] = "Commitment must match the project and cost allocation."
+        if self.expense_category_id and self.recorded_by_id and self.recorded_by.company_id != self.project.company_id:
             errors["recorded_by"] = "Expense recorder must belong to this project company."
-        if self.task_id and self.updated_by_id and self.updated_by.company_id != self.task.category.project.company_id:
+        if self.expense_category_id and self.updated_by_id and self.updated_by.company_id != self.project.company_id:
             errors["updated_by"] = "Expense editor must belong to this project company."
-        if self.task_id and self.reviewed_by_id and self.reviewed_by.company_id != self.task.category.project.company_id:
+        if self.expense_category_id and self.reviewed_by_id and self.reviewed_by.company_id != self.project.company_id:
             errors["reviewed_by"] = "Expense reviewer must belong to this project company."
-        if self.task_id and self.voided_by_id and self.voided_by.company_id != self.task.category.project.company_id:
+        if self.expense_category_id and self.voided_by_id and self.voided_by.company_id != self.project.company_id:
             errors["voided_by"] = "Expense voider must belong to this project company."
         if errors:
             raise ValidationError(errors)
@@ -486,7 +578,7 @@ class PulseExpenseEntry(models.Model):
         return super().save(*args, **kwargs)
 
     def __str__(self):
-        return f"{self.task.title} · {self.description}"
+        return f"{self.allocation_label} · {self.description}"
 
 
 class PulseExpenseChange(models.Model):
@@ -616,7 +708,8 @@ class PulseBudgetRevision(models.Model):
         APPROVED = "approved", "Approved"
         REJECTED = "rejected", "Rejected"
 
-    category = models.ForeignKey(PulseWorkCategory, on_delete=models.PROTECT, related_name="budget_revisions")
+    project = models.ForeignKey("projects.Project", on_delete=models.PROTECT, related_name="pulse_budget_revisions")
+    category = models.ForeignKey(PulseWorkCategory, on_delete=models.PROTECT, related_name="budget_revisions", null=True, blank=True)
     revision_number = models.PositiveIntegerField()
     amount = models.DecimalField(max_digits=14, decimal_places=2)
     reason = models.CharField(max_length=500)
@@ -632,6 +725,8 @@ class PulseBudgetRevision(models.Model):
         constraints = [
             models.UniqueConstraint(fields=("category", "revision_number"), name="pulse_budget_cat_rev_unique"),
             models.UniqueConstraint(fields=("category",), condition=Q(status="pending"), name="pulse_budget_one_pending"),
+            models.UniqueConstraint(fields=("project", "revision_number"), condition=Q(category__isnull=True), name="pulse_budget_overhead_rev_unique"),
+            models.UniqueConstraint(fields=("project",), condition=Q(category__isnull=True, status="pending"), name="pulse_budget_overhead_pending"),
             models.CheckConstraint(condition=Q(amount__gte=0), name="pulse_budget_amount_nonnegative"),
             models.CheckConstraint(condition=Q(revision_number__gt=0), name="pulse_budget_rev_positive"),
         ]
@@ -644,8 +739,10 @@ class PulseBudgetRevision(models.Model):
             errors["amount"] = "Budget cannot be negative."
         if not self.reason or not self.reason.strip():
             errors["reason"] = "Explain the initial budget or the revision."
-        if self.category_id:
-            company_id = self.category.project.company_id
+        if self.category_id and self.project_id and self.category.project_id != self.project_id:
+            errors["category"] = "Category belongs to another project."
+        if self.project_id:
+            company_id = self.project.company_id
             for field in ("submitted_by", "reviewed_by"):
                 member = getattr(self, field, None)
                 if member is not None and member.company_id != company_id:
@@ -654,9 +751,11 @@ class PulseBudgetRevision(models.Model):
             raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
+        if self.category_id and not self.project_id:
+            self.project_id = self.category.project_id
         if self.pk:
             old = type(self).objects.get(pk=self.pk)
-            immutable = ("category_id", "revision_number", "amount", "reason", "submitted_by_id", "submitted_at")
+            immutable = ("project_id", "category_id", "revision_number", "amount", "reason", "submitted_by_id", "submitted_at")
             if any(getattr(old, field) != getattr(self, field) for field in immutable):
                 raise ValidationError("Budget amounts and revision history are immutable. Submit a new revision.")
             if old.status != self.Status.PENDING or self.status not in (self.Status.APPROVED, self.Status.REJECTED):
@@ -801,4 +900,130 @@ class PulseCostForecast(PulseCommercialRecord):
             old = type(self).objects.get(pk=self.pk)
             if old.as_of_date != self.as_of_date or (old.actual_cost_basis is not None and old.actual_cost_basis != self.actual_cost_basis):
                 raise ValidationError("Forecast baseline cannot be changed.")
+        return super().save(*args, **kwargs)
+
+
+class PulseGlobalImportBatch(models.Model):
+    """Private expiring workbook staging and permanent summary of a global commit."""
+    class Status(models.TextChoices):
+        MAPPING = 'mapping', 'Mapping'
+        REVIEW = 'review', 'Review'
+        APPLIED = 'applied', 'Applied'
+        EXPIRED = 'expired', 'Expired'
+        CANCELLED = 'cancelled', 'Cancelled'
+
+    company = models.ForeignKey('core.Company', on_delete=models.PROTECT)
+    uploaded_by = models.ForeignKey('accounts.CompanyMembership', on_delete=models.PROTECT)
+    filename = models.CharField(max_length=255)
+    sha256 = models.CharField(max_length=64)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.MAPPING)
+    staging = models.JSONField(default=dict, blank=True)
+    summary = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    applied_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ('-created_at', '-pk')
+        indexes = [models.Index(fields=('company', 'uploaded_by', 'status'), name='pulse_global_actor_state_idx'),
+                   models.Index(fields=('status', 'expires_at'), name='pulse_global_expiry_idx')]
+
+
+class PulseWorksheetAlias(models.Model):
+    """Personal mapping preference, applied only after a successful import."""
+    membership = models.ForeignKey('accounts.CompanyMembership', on_delete=models.CASCADE)
+    project = models.ForeignKey('projects.Project', on_delete=models.CASCADE)
+    sheet_key = models.CharField(max_length=100)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=('membership','sheet_key'), name='pulse_sheet_alias_actor_key')]
+
+
+class PulseClientInvoice(PulseCommercialRecord):
+    """Submitted client invoice/IPC; approved review records certification once."""
+    class Kind(models.TextChoices):
+        WORK = 'work', 'Work invoice / IPC'
+        RELEASE = 'release', 'Retention release'
+
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.WORK)
+    reference = models.CharField(max_length=120)
+    invoice_date = models.DateField(default=timezone.localdate)
+    period_start = models.DateField(null=True, blank=True)
+    period_end = models.DateField(null=True, blank=True)
+    certified_amount = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    vat = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    retention = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    advance_recovery = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    certified_on = models.DateField(null=True, blank=True)
+    due_date = models.DateField(null=True, blank=True)
+    certificate_reference = models.CharField(max_length=120, blank=True)
+
+    class Meta(PulseCommercialRecord.Meta):
+        constraints = [models.UniqueConstraint(fields=('project', 'reference'), condition=Q(status__in=('pending','approved')), name='pulse_invoice_active_ref'),
+                       models.CheckConstraint(condition=Q(amount__gt=0), name='pulse_invoice_positive')]
+
+    @property
+    def payable(self):
+        if self.status != self.Status.APPROVED:
+            return Decimal('0.00')
+        return self.certified_amount + self.vat - self.retention - self.advance_recovery
+
+    def clean(self):
+        super().clean()
+        from .billing_policy import invoice_payable
+        if self.amount is None or self.amount <= 0 or not self.reference.strip():
+            raise ValidationError('A reference and positive submitted amount are required.')
+        if bool(self.period_start) != bool(self.period_end) or (self.period_start and self.period_start > self.period_end):
+            raise ValidationError('Enter a valid billing period or leave both dates blank.')
+        if self.status == self.Status.APPROVED:
+            if not self.certified_on or not self.due_date or not self.certificate_reference.strip():
+                raise ValidationError('Certification reference, certification date and due date are required.')
+            if self.certified_on < self.invoice_date or self.due_date < self.certified_on:
+                raise ValidationError('Certification and due dates must follow the invoice date.')
+            try:
+                invoice_payable(self.amount, self.certified_amount, self.vat, self.retention, self.advance_recovery, release=self.kind == self.Kind.RELEASE)
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
+        elif any((self.certified_amount is not None, self.vat, self.retention, self.advance_recovery, self.certified_on, self.due_date, self.certificate_reference)):
+            raise ValidationError('Only approved certification may contain certified values.')
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            old = type(self).objects.get(pk=self.pk)
+            for field in ('kind','reference','invoice_date','period_start','period_end'):
+                if getattr(old, field) != getattr(self, field):
+                    raise ValidationError('Submitted invoice details are immutable.')
+        return super().save(*args, **kwargs)
+
+
+class PulseClientReceipt(PulseCommercialRecord):
+    """Approved invoice collections or advances; corrections are full reversals."""
+    invoice = models.ForeignKey(PulseClientInvoice, on_delete=models.PROTECT, null=True, blank=True, related_name='client_receipts')
+    reverses = models.ForeignKey('self', on_delete=models.PROTECT, null=True, blank=True, related_name='reversals')
+    reference = models.CharField(max_length=120)
+    received_on = models.DateField(default=timezone.localdate)
+
+    class Meta(PulseCommercialRecord.Meta):
+        constraints = [models.UniqueConstraint(fields=('project','reference'), condition=Q(status__in=('pending','approved')), name='pulse_receipt_active_ref'),
+                       models.UniqueConstraint(fields=('reverses',), condition=Q(status__in=('pending','approved'), reverses__isnull=False), name='pulse_receipt_one_reverse'),
+                       models.CheckConstraint(condition=Q(amount__gt=0), name='pulse_receipt_positive')]
+
+    def clean(self):
+        super().clean()
+        if self.amount is None or self.amount <= 0 or not self.reference.strip():
+            raise ValidationError('A reference and positive amount are required.')
+        if self.invoice_id and (self.invoice.project_id != self.project_id or self.invoice.status != self.invoice.Status.APPROVED):
+            raise ValidationError('Collections require an approved invoice in this project.')
+        if self.reverses_id:
+            original = self.reverses
+            if (original.project_id != self.project_id or original.invoice_id != self.invoice_id or original.reverses_id or
+                    original.status != self.Status.APPROVED or original.amount != self.amount or self.received_on < original.received_on):
+                raise ValidationError('Invalid receipt reversal.')
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            old = type(self).objects.get(pk=self.pk)
+            if any(getattr(old, f) != getattr(self, f) for f in ('invoice_id','reverses_id','reference','received_on')):
+                raise ValidationError('Receipt details are immutable.')
         return super().save(*args, **kwargs)

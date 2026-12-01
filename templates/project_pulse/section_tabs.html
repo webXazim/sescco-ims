@@ -1,0 +1,18 @@
+{% if project and pulse_can_view_projects %}
+{% if page_key == 'pulse-categories' or page_key == 'pulse-tasks' or page_key == 'pulse-import' %}
+<nav class="pulse-section-tabs" aria-label="Work Progress views">
+  {% if pulse_can_view_categories %}<a href="{% url 'project_pulse:work_progress' project.code %}" {% if page_key == 'pulse-categories' %}aria-current="location"{% endif %}>Work Categories</a>{% endif %}
+  {% if pulse_can_view_tasks %}<a href="{% url 'project_pulse:works' project.code %}" {% if page_key == 'pulse-tasks' %}aria-current="location"{% endif %}>All Works</a>{% endif %}
+  {% if pulse_can_import_works and project.status == 'active' and not project.archived_at and not project.deleted_at %}<a href="{% url 'project_pulse:works_import_upload' project.code %}" {% if page_key == 'pulse-import' %}aria-current="location"{% endif %}>Import Works</a>{% endif %}
+</nav>
+{% elif page_key == 'pulse-expenses' or page_key == 'pulse-budgets' or page_key == 'pulse-financials' or page_key == 'pulse-expense-categories' or page_key == 'pulse-billing' or page_key == 'pulse-finance-dashboard' %}
+<nav class="pulse-section-tabs" aria-label="Financial controls">
+  {% if pulse_can_view_financials %}<a href="{% url 'project_pulse:finance_dashboard' project.code %}" {% if page_key == 'pulse-finance-dashboard' %}aria-current="location"{% endif %}>Financial overview</a><a href="{% url 'project_pulse:financials' project.code %}" {% if page_key == 'pulse-financials' %}aria-current="location"{% endif %}>Contracts &amp; forecasts</a>{% endif %}
+  {% if pulse_can_view_billing %}<a href="{% url 'project_pulse:billing' project.code %}" {% if page_key == 'pulse-billing' %}aria-current="location"{% endif %}>Client billing</a>{% endif %}
+  {% if pulse_can_view_budgets %}<a href="{% url 'project_pulse:budgets' project.code %}" {% if page_key == 'pulse-budgets' %}aria-current="location"{% endif %}>Budgets</a>{% endif %}
+  {% if pulse_can_view_expenses %}<a href="{% url 'project_pulse:expenses' project.code %}" {% if page_key == 'pulse-expenses' and request.resolver_match.url_name != 'expense_approvals' %}aria-current="location"{% endif %}>Expenses</a>{% endif %}
+  {% if pulse_can_view_expense_categories %}<a href="{% url 'project_pulse:expense_categories' project.code %}" {% if page_key == 'pulse-expense-categories' %}aria-current="location"{% endif %}>Expense categories</a>{% endif %}
+  {% if pulse_can_view_expenses and pulse_can_approve_expenses %}<a href="{% url 'project_pulse:expense_approvals' project.code %}" {% if request.resolver_match.url_name == 'expense_approvals' %}aria-current="page"{% endif %}>Expense approvals</a>{% endif %}
+</nav>
+{% endif %}
+{% endif %}

@@ -1,0 +1,5 @@
+{% extends 'project_pulse/base.html' %}
+{% block content %}
+<section class="pulse-page-head"><div><h1>Bulk budget allocation</h1><p>{{ project.name }} · SAR · Enter full proposed budgets; blanks are skipped. All revisions require approval.</p></div><a class="btn" href="{% url 'project_pulse:budgets' project.code %}">Back to budgets</a></section>
+<form method="post" class="pulse-panel pulse-editor-form">{% csrf_token %}<label class="pulse-form-field"><span>Reason for proposals</span><textarea name="reason" required maxlength="500" rows="3">{{ reason }}</textarea></label><div class="pulse-table-wrap"><table class="pulse-table"><thead><tr><th>Allocation</th><th>Proposed budget (SAR)</th></tr></thead><tbody>{% for row in rows %}<tr><td>{{ row.name }}</td><td><input aria-label="Budget for {{ row.name }}" type="number" min="0" step="0.01" max="999999999999.99" name="amount_{{ row.id }}" value="{{ row.value }}"></td></tr>{% endfor %}</tbody></table></div><button class="btn btn-primary" type="submit">Submit budget proposals</button></form>
+{% endblock %}

@@ -1,17 +1,31 @@
 from django.urls import path
 
-from . import views
+from . import views, global_import_views, exchange_views, navigation, billing_views, dashboard_views, center_views
 
 app_name = "project_pulse"
 
 urlpatterns = [
     path("", views.home, name="home"),
+    path("approvals/", center_views.approvals, name="approval_center"),
+    path("reports/", center_views.reports, name="report_center"),
+    path("reports/export/<str:format_name>/", center_views.export, name="report_center_export"),
+    path("imports/templates/<str:kind>/", exchange_views.global_template, name="global_import_template"),
+    path("projects/<str:code>/works/templates/<str:kind>/", exchange_views.project_template, name="project_import_template"),
+    path("imports/", global_import_views.center, name="global_import_center"),
+    path("imports/<int:batch_id>/mapping/", global_import_views.mapping, name="global_import_mapping"),
+    path("imports/<int:batch_id>/review/", global_import_views.review, name="global_import_review"),
+    path("imports/<int:batch_id>/result/", global_import_views.result, name="global_import_result"),
+    path("imports/<int:batch_id>/cancel/", global_import_views.cancel, name="global_import_cancel"),
+    path("financials/", dashboard_views.portfolio, name="finance_portfolio"),
+    path("projects/<str:code>/financial-dashboard/", dashboard_views.project_dashboard, name="finance_dashboard"),
     path("projects/", views.project_list, name="project_list"),
+    path("navigation/projects/", navigation.project_search, name="navigation_projects"),
     path("projects/<str:code>/", views.project_detail, name="project_detail"),
     # Canonical work-management routes. Keep older URLs and names for bookmarks,
     # incoming links, and existing integrations.
     path("projects/<str:code>/work-progress/", views.work_categories, name="work_progress"),
     path("projects/<str:code>/works/", views.task_list, name="works"),
+    path("projects/<str:code>/works/update/", views.execution_update, name="execution_update"),
     # Legacy schedule/task URLs remain available without redirecting POST actions.
     path("my-tasks/", views.my_tasks, name="my_tasks"),
     path("projects/<str:code>/execution-schedule/", views.work_categories, name="execution_schedule"),
@@ -20,6 +34,7 @@ urlpatterns = [
     path("projects/<str:code>/works/import/", views.works_import_upload, name="works_import_upload"),
     path("projects/<str:code>/works/import/<int:batch_id>/preview/", views.works_import_preview, name="works_import_preview"),
     path("projects/<str:code>/works/import/<int:batch_id>/apply/", views.works_import_apply, name="works_import_apply"),
+    path("projects/<str:code>/works/import/<int:batch_id>/revert/", views.works_import_revert, name="works_import_revert"),
     path("projects/<str:code>/categories/<int:category_id>/", views.category_detail, name="category_detail"),
     path("projects/<str:code>/categories/new/", views.category_form, name="category_new"),
     path("projects/<str:code>/categories/<int:category_id>/edit/", views.category_form, name="category_edit"),
@@ -49,11 +64,20 @@ urlpatterns = [
     path("projects/<str:code>/tasks/<int:task_id>/expenses/<int:expense_id>/payments/<int:payment_id>/void/", views.expense_payment_void, name="expense_payment_void"),
     path("projects/<str:code>/tasks/<int:task_id>/expenses/<int:expense_id>/attachments/new/", views.expense_attachment_upload, name="expense_attachment_upload"),
     path("projects/<str:code>/tasks/<int:task_id>/expenses/<int:expense_id>/attachments/<int:attachment_id>/download/", views.expense_attachment_download, name="expense_attachment_download"),
+    path("projects/<str:code>/billing/", billing_views.ledger, name="billing"),
+    path("projects/<str:code>/billing/invoices/new/", billing_views.invoice_new, name="billing_invoice_new"),
+    path("projects/<str:code>/billing/invoices/<int:record_id>/review/", billing_views.invoice_review, name="billing_invoice_review"),
+    path("projects/<str:code>/billing/invoices/<int:record_id>/receipt/", billing_views.receipt_new, name="billing_invoice_receipt"),
+    path("projects/<str:code>/billing/advances/new/", billing_views.receipt_new, name="billing_advance_new"),
+    path("projects/<str:code>/billing/receipts/<int:record_id>/reverse/", billing_views.receipt_reverse, name="billing_receipt_reverse"),
+    path("projects/<str:code>/billing/receipts/<int:record_id>/review/", billing_views.receipt_review, name="billing_receipt_review"),
     path("projects/<str:code>/financials/", views.project_financials, name="financials"),
     path("projects/<str:code>/financials/contract/new/", views.contract_propose, name="contract_propose"),
     path("projects/<str:code>/financials/variations/new/", views.variation_propose, name="variation_propose"),
     path("projects/<str:code>/financials/forecast/new/", views.forecast_propose, name="forecast_propose"),
     path("projects/<str:code>/financials/<str:record_type>/<int:record_id>/review/", views.commercial_review, name="commercial_review"),
+    path("projects/<str:code>/commitments/", views.commitments, name="commitments"),
+    path("projects/<str:code>/budgets/bulk/", views.budget_bulk, name="budget_bulk"),
     path("projects/<str:code>/budgets/", views.project_budgets, name="budgets"),
     path("projects/<str:code>/budgets/<int:category_id>/propose/", views.budget_propose, name="budget_propose"),
     path("projects/<str:code>/budgets/revisions/<int:revision_id>/review/", views.budget_review, name="budget_review"),

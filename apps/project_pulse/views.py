@@ -1,4 +1,5 @@
 """Scoped, permissioned Project Pulse pages and project-team administration."""
+from django.views.decorators.cache import never_cache
 import json
 from django.contrib import messages
 from django.utils import timezone
@@ -47,6 +48,7 @@ from .import_services import (WorkImportError, parse_workbook, build_import_prev
                               create_preview_batch, apply_work_import)
 from .services import assign_team_member, remove_team_member
 from .progress_services import calculate_progress, can_update_task_progress, record_progress
+from .execution_services import decorate_rows, apply_execution_edits
 from .access import require_reports_view, require_reports_export
 from .report_services import PulseReportFilterForm, REPORT_TYPES, build_report, _authorized
 from .report_exports import report_response
@@ -56,7 +58,16 @@ from apps.core.services.audit import record_audit_event
 
 def _context(request, *, page_key, title):
     member = request.company_membership
+    from .global_import_services import can_global_import
+    from .navigation import remembered_project
+    can_view_projects = membership_has_permission(member, AccessPermission.PULSE_PROJECTS_VIEW)
+    from .approval_center import navigation_count
+    can_approve, pending_count = navigation_count(request)
     return {
+        "pulse_can_open_approvals": can_approve,
+        "pulse_pending_approval_count": pending_count,
+        "pulse_navigation_project": remembered_project(request) if can_view_projects else None,
+        "pulse_can_global_import": can_global_import(member),
         "page_key": page_key,
         "page_title": title,
         "pulse_can_view_projects": membership_has_permission(member, AccessPermission.PULSE_PROJECTS_VIEW),
@@ -86,6 +97,11 @@ def _context(request, *, page_key, title):
             AccessPermission.PULSE_PROJECTS_VIEW, AccessPermission.PULSE_TASKS_VIEW,
             AccessPermission.PULSE_EXPENSES_VIEW, AccessPermission.PULSE_BUDGETS_VIEW,
             AccessPermission.PULSE_FINANCIALS_VIEW)),
+        "pulse_can_view_billing": all(membership_has_permission(member, p) for p in (
+            AccessPermission.PULSE_OVERVIEW_VIEW, AccessPermission.PULSE_PROJECTS_VIEW,
+            AccessPermission.PULSE_TASKS_VIEW, AccessPermission.PULSE_EXPENSES_VIEW,
+            AccessPermission.PULSE_BUDGETS_VIEW, AccessPermission.PULSE_FINANCIALS_VIEW,
+            AccessPermission.PULSE_BILLING_VIEW)),
         "pulse_can_manage_contracts": membership_has_permission(member, AccessPermission.PULSE_CONTRACTS_MANAGE),
         "pulse_can_approve_contracts": membership_has_permission(member, AccessPermission.PULSE_CONTRACTS_APPROVE),
         "pulse_can_manage_forecasts": membership_has_permission(member, AccessPermission.PULSE_FORECASTS_MANAGE),
@@ -97,7 +113,10 @@ def _context(request, *, page_key, title):
 
 def _project_for_request(request, code):
     require_project_list_access(request)
-    return get_object_or_404(scoped_projects(request), code__iexact=code)
+    project = get_object_or_404(scoped_projects(request), code__iexact=code)
+    from .navigation import remember_project
+    remember_project(request, project)
+    return project
 
 
 def _active_team(project):
@@ -295,6 +314,7 @@ def _require_import_access(request):
 
 
 @login_required
+@never_cache
 @require_http_methods(["GET", "POST"])
 def works_import_upload(request, code):
     _require_import_access(request)
@@ -308,7 +328,9 @@ def works_import_upload(request, code):
             errors = ["Select an .xlsx file first."]
         else:
             try:
-                parsed = parse_workbook(upload, project=project)
+                from .models import PulseWorksheetAlias
+                aliases = list(PulseWorksheetAlias.objects.filter(membership=request.company_membership, project=project).values_list("sheet_key", flat=True))
+                parsed = parse_workbook(upload, project=project, aliases=aliases)
                 preview = build_import_preview(project, parsed)
                 if preview["errors"]:
                     errors = preview["errors"]
@@ -318,20 +340,26 @@ def works_import_upload(request, code):
                     return redirect("project_pulse:works_import_preview", code=project.code, batch_id=batch.pk)
             except WorkImportError as exc:
                 errors = [str(exc)]
+    from .undo_services import can_undo, purge_project_staging
+    purge_project_staging()
+    reversible = PulseWorkImportBatch.objects.filter(project=project, status=PulseWorkImportBatch.Status.APPLIED).order_by("-applied_at", "-pk").first() if can_undo(request.company_membership) else None
+    if reversible and (not reversible.undo_journal or reversible.reverted_at or not reversible.undo_expires_at or reversible.undo_expires_at <= timezone.now()):
+        reversible = None
     return render(request, "project_pulse/works_import_upload.html", {
         **_context(request, page_key="pulse-import", title="Import Works"),
-        "project": project, "import_errors": errors,
+        "project": project, "import_errors": errors, "reversible_import": reversible,
     })
 
 
 @login_required
+@never_cache
 @require_GET
 def works_import_preview(request, code, batch_id):
     _require_import_access(request)
     project = _project_for_request(request, code)
     batch = get_object_or_404(PulseWorkImportBatch, pk=batch_id, project=project,
                               uploaded_by=request.company_membership)
-    if batch.status != PulseWorkImportBatch.Status.PREVIEW or not batch.preview_data:
+    if batch.status != PulseWorkImportBatch.Status.PREVIEW or not batch.preview_data or not batch.preview_expires_at or batch.preview_expires_at <= timezone.now():
         messages.info(request, "This Excel preview is no longer available.")
         return redirect("project_pulse:categories", code=project.code)
     return render(request, "project_pulse/works_import_preview.html", {
@@ -342,6 +370,7 @@ def works_import_preview(request, code, batch_id):
 
 
 @login_required
+@never_cache
 @require_POST
 def works_import_apply(request, code, batch_id):
     _require_import_access(request)
@@ -364,6 +393,7 @@ def works_import_apply(request, code, batch_id):
         results = apply_work_import(
             actor=request.company_membership, project_id=project.pk,
             batch_id=batch_id, decisions=decisions, request=request,
+            mode=request.POST.get("import_mode", "review"),
         )
     except (ValidationError, WorkImportError) as exc:
         messages.error(request, _error_text(exc))
@@ -375,6 +405,24 @@ def works_import_apply(request, code, batch_id):
 
 
 @login_required
+@never_cache
+@require_POST
+def works_import_revert(request, code, batch_id):
+    from .undo_services import revert_import
+    _require_import_access(request)
+    project = _project_for_request(request, code)
+    if request.POST.get("confirm") != "yes":
+        return HttpResponseBadRequest("Explicit reversal confirmation is required.")
+    try:
+        restored = revert_import(actor=request.company_membership, project_id=project.pk, batch_id=batch_id, request=request)
+    except (ValidationError, WorkImportError) as exc:
+        messages.error(request, _error_text(exc))
+    else:
+        messages.success(request, f"Import reversed: {restored} existing works restored. Audit history retained.")
+    return redirect("project_pulse:works_import_upload", code=project.code)
+
+
+@login_required
 @require_GET
 def work_categories(request, code):
     require_categories_view(request)
@@ -382,7 +430,7 @@ def work_categories(request, code):
     search = request.GET.get("q", "").strip()[:120]
     query = PulseWorkCategory.objects.filter(project=project)
     if search:
-        query = query.filter(name__icontains=search)
+        query = query.filter(Q(name__icontains=search) | Q(section__icontains=search))
     rows = list(query.annotate(
         task_count=Count("tasks", filter=Q(tasks__archived_at__isnull=True))
     ).order_by("sort_order", "name", "pk"))
@@ -393,10 +441,19 @@ def work_categories(request, code):
         overall = project_summaries.get(project.pk)
         for category in rows:
             category.pulse_metrics = category_summaries.get(category.pk)
+    expanded = None
+    expanded_page = None
+    expand = request.GET.get("expand", "")
+    if context["pulse_can_view_tasks"] and expand.isascii() and expand.isdecimal() and len(expand) <= 18:
+        expanded = next((row for row in rows if row.pk == int(expand)), None)
+        if expanded:
+            works = PulseTask.objects.filter(category=expanded, archived_at__isnull=True).select_related("category__project", "assigned_to__user").order_by("sort_order", "pk")
+            expanded_page = Paginator(works, 35).get_page(request.GET.get("page"))
+            expanded_page.object_list = decorate_rows(request, project, list(expanded_page.object_list), context)
     return render(request, "project_pulse/categories.html", {
         **context,
         "project": project, "categories": rows, "work_editable": _pulse_work_editable(project),
-        "search_query": search, "project_metrics": overall,
+        "search_query": search, "project_metrics": overall, "expanded": expanded, "expanded_page": expanded_page,
     })
 
 
@@ -453,14 +510,14 @@ def task_list(request, code):
     project = _project_for_request(request, code)
     archived = request.GET.get("archived") == "1"
     rows = PulseTask.objects.filter(category__project=project).select_related(
-        "category", "assigned_to__user"
+        "category__project", "assigned_to__user"
     )
     if archived:
         rows = rows.filter(Q(archived_at__isnull=False) | Q(category__archived_at__isnull=False))
     else:
         rows = rows.filter(archived_at__isnull=True, category__archived_at__isnull=True)
     category_value = request.GET.get("category", "").strip()
-    if category_value.isdecimal():
+    if category_value.isascii() and category_value.isdecimal() and len(category_value) <= 18:
         rows = rows.filter(category_id=int(category_value))
     else:
         category_value = ""
@@ -472,23 +529,55 @@ def task_list(request, code):
     search = request.GET.get("q", "").strip()[:120]
     if search:
         rows = rows.filter(Q(title__icontains=search) | Q(description__icontains=search) |
-                           Q(serial_number__icontains=search) | Q(unit__icontains=search))
-    page = Paginator(rows.order_by("sort_order", "due_date", "pk"), 35).get_page(request.GET.get("page"))
+                           Q(serial_number__icontains=search) | Q(unit__icontains=search) | Q(issues__icontains=search) | Q(remarks__icontains=search) | Q(category__name__icontains=search))
+    issues_only = request.GET.get("issues") == "1"
+    if issues_only:
+        rows = rows.exclude(issues="")
+    order = request.GET.get("sort", "schedule")
+    sorts = {"schedule": ("category__sort_order", "category_id", "sort_order", "pk"), "name": ("title", "pk"), "due": ("due_date", "pk")}
     context = _context(request, page_key="pulse-tasks", title=f"{project.name} · Works")
     if context["pulse_can_view_progress"]:
-        for task in page.object_list:
-            task.pulse_can_update = (context["pulse_can_update_progress"] and
-                _pulse_work_editable(project) and task.archived_at is None and
-                task.category.archived_at is None and
-                can_update_task_progress(request.company_membership, task))
+        sorts["progress"] = ("-progress_known", "progress_percent", "pk")
+    if order not in sorts:
+        order = "schedule"
+    page = Paginator(rows.order_by(*sorts[order]), 35).get_page(request.GET.get("page"))
+    page.object_list = decorate_rows(request, project, list(page.object_list), context)
+    query_params = request.GET.copy()
+    query_params.pop("page", None)
+    query_params.pop("csrfmiddlewaretoken", None)
     return render(request, "project_pulse/tasks.html", {
         **context,
         "project": project, "tasks": page, "search_query": search,
         "categories": PulseWorkCategory.objects.filter(project=project).order_by("sort_order", "name"),
         "selected_category": category_value, "selected_status": status,
-        "statuses": PulseTask.Status.choices, "show_archived": archived,
+        "statuses": PulseTask.Status.choices, "show_archived": archived, "issues_only": issues_only, "selected_sort": order, "filter_query": query_params.urlencode(),
         "work_editable": _pulse_work_editable(project), "today": timezone.localdate(),
     })
+
+
+@login_required
+@require_POST
+def execution_update(request, code):
+    require_progress_update(request)
+    project = _project_for_request(request, code)
+    try:
+        count = apply_execution_edits(actor=request.company_membership, project_id=project.pk, data=request.POST, request=request)
+    except ValidationError as error:
+        messages.error(request, _error_text(error))
+    else:
+        messages.success(request, f"{count} work(s) updated." if count else "No changes to save.")
+    from django.urls import reverse
+    from urllib.parse import urlencode
+    view = request.POST.get("return_view")
+    route = "project_pulse:work_progress" if view == "categories" and membership_has_permission(request.company_membership, AccessPermission.PULSE_CATEGORIES_VIEW) else "project_pulse:works"
+    route_kwargs = {"code": project.code}
+    detail_id = request.POST.get("return_detail", "")
+    if view == "detail" and detail_id.isascii() and detail_id.isdecimal() and len(detail_id) <= 18 and membership_has_permission(request.company_membership, AccessPermission.PULSE_CATEGORIES_VIEW):
+        if PulseWorkCategory.objects.filter(project=project, pk=int(detail_id)).exists():
+            route = "project_pulse:category_detail"
+            route_kwargs["category_id"] = int(detail_id)
+    params = {k: request.POST.get("return_" + k, "")[:120] for k in ("q", "category", "status", "sort", "issues", "archived", "expand", "page")}
+    return redirect(reverse(route, kwargs=route_kwargs) + "?" + urlencode({k: v for k, v in params.items() if v}))
 
 
 @login_required
@@ -572,11 +661,20 @@ def task_progress(request, code, task_id):
                   and can_update_task_progress(request.company_membership, task))
     history = (PulseProgressUpdate.objects.filter(task=task)
         .select_related("updated_by__user").order_by("-created_at", "-pk")[:100])
+    from apps.core.models import AuditEvent
+    notes_history = []
+    for event in AuditEvent.objects.filter(company_id=project.company_id, object_type="project_pulse.PulseTask", object_id=str(task.pk)).order_by("-created_at")[:100]:
+        for field in ("issues", "remarks"):
+            if field in event.before and field in event.after and event.before[field] != event.after[field]:
+                notes_history.append({"field": field, "before": event.before[field], "after": event.after[field], "actor": event.actor_display_name, "date": event.created_at})
     return render(request, "project_pulse/task_progress.html", {
         **_context(request, page_key="pulse-tasks", title=f"{task.title} · Progress history"),
-        "project": project, "task": task, "history": history, "can_update_task": can_update,
+        "project": project, "task": task, "history": history, "notes_history": notes_history, "can_update_task": can_update,
         "progress_form": PulseProgressForm(initial={
             "progress_percent": task.progress_percent,
+            "tracking_method": task.tracking_method,
+            "completed_quantity": task.completed_quantity,
+            "planned_quantity": task.quantity,
             "status": (task.status if task.status in (
                 PulseTask.Status.BLOCKED, PulseTask.Status.ON_HOLD, PulseTask.Status.CANCELLED
             ) else "auto"),
@@ -600,6 +698,8 @@ def task_progress_update(request, code, task_id):
             actor=request.company_membership, project_id=project.pk, task_id=task_id,
             progress_percent=form.cleaned_data["progress_percent"],
             status=form.cleaned_data["status"], note=form.cleaned_data["note"], request=request,
+            tracking_method=form.cleaned_data["tracking_method"] or None,
+            completed_quantity=form.cleaned_data["completed_quantity"], planned_quantity=form.cleaned_data["planned_quantity"],
         )
     except ValidationError as error:
         messages.error(request, _error_text(error))
@@ -654,16 +754,12 @@ def category_detail(request, code, category_id):
     scheduled = []
     page = None
     if context["pulse_can_view_tasks"]:
-        qs = (PulseTask.objects.filter(category=category, archived_at__isnull=True)
+        qs = (PulseTask.objects.filter(category=category, archived_at__isnull=True).select_related("category__project", "assigned_to__user")
               .exclude(status=PulseTask.Status.CANCELLED)
               .order_by("sort_order", "due_date", "pk"))
         page = Paginator(qs, 50).get_page(request.GET.get("page"))
         scheduled = list(page.object_list)
-        editable = _pulse_work_editable(project) and category.archived_at is None
-        for item in scheduled:
-            item.pulse_can_update = (editable and context["pulse_can_update_progress"]
-                                     and context["pulse_can_view_progress"]
-                                     and can_update_task_progress(request.company_membership, item))
+        decorate_rows(request, project, scheduled, context)
     _, category_metrics = calculate_progress([project.pk])
     metric = category_metrics.get(category.pk)
     expenses = None
@@ -743,8 +839,8 @@ def expense_category_archive(request, code, category_id):
 def project_expenses(request, code):
     require_expenses_view(request)
     project = _project_for_request(request, code)
-    rows = PulseExpenseEntry.objects.filter(task__category__project=project).select_related(
-        "task__category", "expense_category", "recorded_by__user")
+    rows = PulseExpenseEntry.objects.filter(expense_category__project=project).select_related(
+        "task__category", "work_category", "expense_category", "recorded_by__user")
     category_id = request.GET.get("category", "").strip()
     task_id = request.GET.get("task", "").strip()
     if category_id.isdecimal():
@@ -752,7 +848,7 @@ def project_expenses(request, code):
     else:
         category_id = ""
     if task_id.isdecimal():
-        rows = rows.filter(task_id=int(task_id))
+        rows = rows.filter(task_id=int(task_id) or None)
     else:
         task_id = ""
     show_voided = request.GET.get("voided") == "1"
@@ -769,7 +865,7 @@ def project_expenses(request, code):
         item.pulse_expense_total = summary["approved_by_work_category"].get(item.pk)
     return render(request, "project_pulse/expenses.html", {
         **_context(request, page_key="pulse-expenses", title=f"{project.name} · Expenses"),
-        "project": project, "entries": page, "summary": summary, "work_categories": work_categories,
+        "project": project, "project_editable": _pulse_work_editable(project), "entries": page, "summary": summary, "work_categories": work_categories,
         "expense_categories": PulseExpenseCategory.objects.filter(project=project).order_by("name"),
         "tasks": PulseTask.objects.filter(category__project=project).select_related("category").order_by("category__name", "title"),
         "selected_category": category_id, "selected_task": task_id, "show_voided": show_voided,
@@ -783,7 +879,9 @@ def project_expenses(request, code):
 def task_expenses(request, code, task_id):
     require_expenses_view(request)
     project = _project_for_request(request, code)
-    task = _task_for_request(project, task_id)
+    if task_id == 0:
+        return redirect("project_pulse:expenses", code=project.code)
+    task = _task_for_request(project, task_id) if task_id else None
     rows = PulseExpenseEntry.objects.filter(task=task).select_related("expense_category", "recorded_by__user")
     show_voided = request.GET.get("voided") == "1"
     rows = rows.filter(voided_at__isnull=not show_voided)
@@ -805,27 +903,27 @@ def task_expenses(request, code, task_id):
 def expense_form(request, code, task_id, expense_id=None):
     require_expenses_manage(request)
     project = _project_for_request(request, code)
-    task = _task_for_request(project, task_id)
-    row = get_object_or_404(PulseExpenseEntry, task=task, pk=expense_id) if expense_id else None
-    if not _pulse_work_editable(project) or task.archived_at or task.category.archived_at or (row and (row.voided_at or row.approval_status not in (row.ApprovalStatus.DRAFT, row.ApprovalStatus.REJECTED))):
+    task = _task_for_request(project, task_id) if task_id else None
+    row = get_object_or_404(PulseExpenseEntry, task=task, expense_category__project=project, pk=expense_id) if expense_id else None
+    if not _pulse_work_editable(project) or (task and (task.archived_at or task.category.archived_at)) or (row and (row.voided_at or row.approval_status not in (row.ApprovalStatus.DRAFT, row.ApprovalStatus.REJECTED))):
         raise PermissionDenied("Expenses cannot be edited in this state.")
     if request.method == "POST":
-        form = PulseExpenseForm(request.POST, instance=row, project=project)
+        form = PulseExpenseForm(request.POST, instance=row, project=project, task=task, allow_commitments=all(membership_has_permission(request.company_membership, permission) for permission in (AccessPermission.PULSE_TASKS_VIEW, AccessPermission.PULSE_EXPENSES_VIEW, AccessPermission.PULSE_BUDGETS_VIEW)))
         if form.is_valid():
             try:
                 save_expense(actor=request.company_membership, project_id=project.pk,
-                    task_id=task.pk, expense_id=expense_id, data=form.cleaned_data, request=request)
+                    task_id=task_id, expense_id=expense_id, data=form.cleaned_data, request=request)
             except ValidationError as error:
                 form.add_error(None, _error_text(error))
             else:
                 messages.success(request, "Expense recorded." if not row else "Expense updated.")
-                return redirect("project_pulse:task_expenses", code=project.code, task_id=task.pk)
+                return redirect("project_pulse:task_expenses", code=project.code, task_id=task_id)
     else:
-        form = PulseExpenseForm(instance=row, project=project,
+        form = PulseExpenseForm(instance=row, project=project, task=task, allow_commitments=all(membership_has_permission(request.company_membership, permission) for permission in (AccessPermission.PULSE_TASKS_VIEW, AccessPermission.PULSE_EXPENSES_VIEW, AccessPermission.PULSE_BUDGETS_VIEW)),
                                 initial={"expense_date": timezone.localdate()} if row is None else None)
     return render(request, "project_pulse/expense_form.html", {
         **_context(request, page_key="pulse-expenses", title="Edit expense" if row else "Record expense"),
-        "project": project, "task": task, "expense": row, "form": form,
+        "project": project, "task": task, "route_task_id": task_id, "expense": row, "form": form,
     })
 
 
@@ -850,14 +948,14 @@ def expense_void(request, code, task_id, expense_id):
 def expense_history(request, code, task_id, expense_id):
     require_expenses_view(request)
     project = _project_for_request(request, code)
-    task = _task_for_request(project, task_id)
+    task = _task_for_request(project, task_id) if task_id else None
     entry = get_object_or_404(PulseExpenseEntry.objects.select_related("expense_category"),
-                              task=task, pk=expense_id)
+                              task=task, expense_category__project=project, pk=expense_id)
     changes = PulseExpenseChange.objects.filter(entry=entry).select_related(
         "changed_by__user").order_by("-created_at", "-pk")
     return render(request, "project_pulse/expense_history.html", {
-        **_context(request, page_key="pulse-expenses", title=f"{task.title} · Expense history"),
-        "project": project, "task": task, "expense": entry, "changes": changes,
+        **_context(request, page_key="pulse-expenses", title="Expense history"),
+        "project": project, "task": task, "route_task_id": task_id, "expense": entry, "changes": changes,
     })
 
 
@@ -866,9 +964,9 @@ def expense_history(request, code, task_id, expense_id):
 def expense_approvals(request, code):
     require_expenses_approve(request)
     project = _project_for_request(request, code)
-    rows = PulseExpenseEntry.objects.filter(task__category__project=project, voided_at__isnull=True,
+    rows = PulseExpenseEntry.objects.filter(expense_category__project=project, voided_at__isnull=True,
               approval_status=PulseExpenseEntry.ApprovalStatus.PENDING).select_related(
-              "task__category", "expense_category", "recorded_by__user")
+              "task__category", "work_category", "expense_category", "recorded_by__user")
     return render(request, "project_pulse/expense_approvals.html", {
         **_context(request, page_key="pulse-expenses", title="Pending expense approvals"),
         "project": project, "entries": Paginator(rows, 40).get_page(request.GET.get("page")),
@@ -880,9 +978,9 @@ def expense_approvals(request, code):
 def expense_detail(request, code, task_id, expense_id):
     require_expenses_view(request)
     project = _project_for_request(request, code)
-    task = _task_for_request(project, task_id)
+    task = _task_for_request(project, task_id) if task_id else None
     row = get_object_or_404(PulseExpenseEntry.objects.select_related("expense_category", "recorded_by__user", "reviewed_by__user"),
-                            pk=expense_id, task=task)
+                            pk=expense_id, task=task, expense_category__project=project)
     payments = list(PulseExpensePayment.objects.filter(entry=row).select_related("recorded_by__user", "voided_by__user"))
     paid = sum((entry.amount for entry in payments if not entry.voided_at), __import__("decimal").Decimal("0.00"))
     balance = row.amount - paid if row.approval_status == row.ApprovalStatus.APPROVED and not row.voided_at else None
@@ -892,11 +990,11 @@ def expense_detail(request, code, task_id, expense_id):
     can_review_this = (context["pulse_can_approve_expenses"] and row.approval_status == row.ApprovalStatus.PENDING
         and not row.voided_at and (request.company_membership.pk != row.recorded_by_id or request.company_membership.role == "owner"))
     return render(request, "project_pulse/expense_detail.html", {
-        **context, "project": project, "task": task, "entry": row,
+        **context, "project": project, "task": task, "route_task_id": task_id, "entry": row,
         "payments": payments, "paid": paid, "balance": balance, "payment_state": payment_state,
         "attachments": row.attachments.select_related("uploaded_by__user"),
         "payment_form": PulseExpensePaymentForm(initial={"paid_on": timezone.localdate()}), "can_review_this": can_review_this,
-        "work_editable": _pulse_work_editable(project),
+        "work_editable": _pulse_work_editable(project) and not (task and (task.archived_at or task.category.archived_at)) and not (row.work_category_id and row.work_category.archived_at),
         "payment_editable": project.deleted_at is None and project.archived_at is None and project.status != Project.Status.ARCHIVED,
     })
 
@@ -994,8 +1092,8 @@ def expense_attachment_upload(request, code, task_id, expense_id):
 def expense_attachment_download(request, code, task_id, expense_id, attachment_id):
     require_expenses_view(request)
     project = _project_for_request(request, code)
-    task = _task_for_request(project, task_id)
-    row = get_object_or_404(PulseExpenseEntry, pk=expense_id, task=task)
+    task = _task_for_request(project, task_id) if task_id else None
+    row = get_object_or_404(PulseExpenseEntry, pk=expense_id, task=task, expense_category__project=project)
     attachment = get_object_or_404(PulseExpenseAttachment, pk=attachment_id, entry=row)
     file = attachment.file.open("rb")
     response = FileResponse(file, as_attachment=True, filename=attachment.original_name,
@@ -1011,7 +1109,7 @@ def project_budgets(request, code):
     require_budgets_view(request)
     project = _project_for_request(request, code)
     summary = budget_rollups(project)
-    revisions = (PulseBudgetRevision.objects.filter(category__project=project)
+    revisions = (PulseBudgetRevision.objects.filter(project=project)
                  .select_related("category", "submitted_by__user", "reviewed_by__user")
                  .order_by("-submitted_at", "-pk"))
     context = _context(request, page_key="pulse-budgets", title=f"{project.name} · Budgets")
@@ -1028,15 +1126,15 @@ def project_budgets(request, code):
 def budget_propose(request, code, category_id):
     require_budgets_manage(request)
     project = _project_for_request(request, code)
-    category = get_object_or_404(PulseWorkCategory, pk=category_id, project=project)
-    if project.status != Project.Status.ACTIVE or project.archived_at or category.archived_at:
+    category = get_object_or_404(PulseWorkCategory, pk=category_id, project=project) if category_id else None
+    if project.status != Project.Status.ACTIVE or project.archived_at or (category and category.archived_at):
         raise PermissionDenied("Budget revisions are restricted to active projects and categories.")
     if request.method == "POST":
         form = PulseBudgetProposalForm(request.POST)
         if form.is_valid():
             try:
                 propose_budget(actor=request.company_membership, project_id=project.pk,
-                    category_id=category.pk, amount=form.cleaned_data["amount"],
+                    category_id=category_id, amount=form.cleaned_data["amount"],
                     reason=form.cleaned_data["reason"], request=request)
             except ValidationError as error:
                 form.add_error(None, _error_text(error))
@@ -1267,3 +1365,57 @@ def project_report_export(request, code, format_name):
         object_label=f'{project.code} · Restricted Project Pulse report export',
         actor_membership=request.company_membership, before={}, after={}, metadata={}, request=request)
     return result
+
+
+@login_required
+def budget_bulk(request, code):
+    require_budgets_manage(request)
+    project = _project_for_request(request, code)
+    if not _pulse_work_editable(project):
+        raise PermissionDenied("Budget proposals require an active project.")
+    from .budget_services import propose_budgets_bulk
+    categories = list(PulseWorkCategory.objects.filter(project=project, archived_at__isnull=True))
+    options = [(0, "Project overhead")] + [(c.pk, c.name) for c in categories]
+    rows = [{"id": key, "name": name, "value": request.POST.get(f"amount_{key}", "")} for key, name in options]
+    if request.method == "POST":
+        try:
+            proposals = [(r["id"], r["value"]) for r in rows if r["value"].strip()]
+            propose_budgets_bulk(actor=request.company_membership, project_id=project.pk,
+                                proposals=proposals, reason=request.POST.get("reason", ""), request=request)
+        except ValidationError as error:
+            messages.error(request, _error_text(error))
+        else:
+            messages.success(request, "Budget proposals submitted for approval.")
+            return redirect("project_pulse:budgets", code=project.code)
+    return render(request, "project_pulse/budget_bulk.html", {
+        **_context(request, page_key="pulse-budgets", title="Bulk budget allocation"),
+        "project": project, "rows": rows, "reason": request.POST.get("reason", ""),
+    })
+
+
+@login_required
+def commitments(request, code):
+    require_budgets_view(request)
+    project = _project_for_request(request, code)
+    from .commitment_services import commitment_rows, record_commitment, close_commitment
+    if request.method == "POST":
+        require_budgets_approve(request)
+        try:
+            if request.POST.get("action") == "close":
+                close_commitment(actor=request.company_membership, project_id=project.pk,
+                    commitment_id=request.POST.get("commitment_id"), reason=request.POST.get("reason"), request=request)
+            elif request.POST.get("action") == "record":
+                record_commitment(actor=request.company_membership, project_id=project.pk, data=request.POST, request=request)
+            else:
+                return HttpResponseBadRequest("Invalid commitment action.")
+        except (ValidationError, ValueError) as error:
+            messages.error(request, str(error))
+        else:
+            messages.success(request, "Commitment saved.")
+        return redirect("project_pulse:commitments", code=project.code)
+    return render(request, "project_pulse/commitments.html", {
+        **_context(request, page_key="pulse-budgets", title="Cost commitments"),
+        "project": project, "rows": list(commitment_rows(project)),
+        "categories": PulseWorkCategory.objects.filter(project=project, archived_at__isnull=True),
+        "project_editable": _pulse_work_editable(project),
+    })

@@ -143,3 +143,45 @@ class ProjectPulseFoundationTests(TestCase):
         self.client.force_login(user)
         self.assertEqual(self.client.get(reverse('project_pulse:home')).context['counts']['total'], 0)
         self.assertEqual(self.client.get(reverse('project_pulse:project_detail', args=[self.p1.code])).status_code, 404)
+
+
+    def test_navigation_search_is_scoped_and_not_cached(self):
+        user, _ = self._viewer(username='pulse-nav-scoped', perms=('pulse.overview.view', 'pulse.projects.view'),
+                               scope=ScopeMode.SELECTED, assigned=(self.p1,))
+        self.client.force_login(user)
+        endpoint = reverse('project_pulse:navigation_projects')
+        response = self.client.get(endpoint)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([r['code'] for r in response.json()['results']], [self.p1.code])
+        self.assertIn('no-store', response['Cache-Control'])
+        self.assertEqual(self.client.get(endpoint, {'q': 'Electrical'}).json()['results'], [])
+        self.assertEqual(self.client.get(endpoint, {'q': 'Hidden'}).json()['results'], [])
+        self.assertEqual(self.client.post(endpoint).status_code, 405)
+
+    def test_navigation_remembers_project_but_rechecks_scope(self):
+        user, member = self._viewer(username='pulse-nav-remember', perms=('pulse.overview.view', 'pulse.projects.view'),
+                                    scope=ScopeMode.SELECTED, assigned=(self.p1,))
+        self.client.force_login(user)
+        self.client.get(reverse('project_pulse:project_detail', args=[self.p1.code]))
+        home = self.client.get(reverse('project_pulse:home'))
+        self.assertEqual(home.context['pulse_navigation_project'].pk, self.p1.pk)
+        self.assertContains(home, 'data-pulse-project-switcher')
+        member.project_scopes.all().delete()
+        home = self.client.get(reverse('project_pulse:home'))
+        self.assertIsNone(home.context['pulse_navigation_project'])
+        self.assertNotContains(home, self.p1.name)
+
+    def test_navigation_overview_only_cannot_search(self):
+        user, _ = self._viewer(username='pulse-nav-overview', perms=('pulse.overview.view',))
+        self.client.force_login(user)
+        self.assertEqual(self.client.get(reverse('project_pulse:navigation_projects')).status_code, 403)
+        self.assertNotContains(self.client.get(reverse('project_pulse:home')), 'data-pulse-project-switcher')
+
+    def test_navigation_financial_tabs_follow_permissions(self):
+        user, _ = self._viewer(username='pulse-nav-work', perms=('pulse.overview.view', 'pulse.projects.view', 'pulse.categories.view'))
+        self.client.force_login(user)
+        response = self.client.get(reverse('project_pulse:work_progress', args=[self.p1.code]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Work Categories')
+        self.assertNotContains(response, reverse('project_pulse:financials', args=[self.p1.code]))
+        self.assertNotContains(response, reverse('project_pulse:works', args=[self.p1.code]))
