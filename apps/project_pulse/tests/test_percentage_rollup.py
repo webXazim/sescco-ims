@@ -67,14 +67,20 @@ class PercentageRollupTests(TestCase):
     def test_report_and_screen_show_partial_percentage(self):
         cat = self.category("A")
         task = self.work(cat, "Cable")
-        record_progress(actor=self.owner, project_id=self.project.pk, task_id=task.pk,
-                        progress_percent=45, status="auto")
-        page = self.client.get(reverse("project_pulse:tasks", args=[self.project.code]))
-        self.assertContains(page, "45%")
-        detail = self.client.get(reverse("project_pulse:task_progress", args=[self.project.code, task.pk]))
-        self.assertContains(detail, "45%")
+        list_url = reverse("project_pulse:tasks", args=[self.project.code])
+        detail_url = reverse("project_pulse:task_progress", args=[self.project.code, task.pk])
         form = PulseReportFilterForm({"report": "progress"}, project=self.project)
         self.assertTrue(form.is_valid(), form.errors)
-        report = build_report(project=self.project, actor=self.owner, filters=form.cleaned_data)
-        self.assertEqual(report.rows[0][3], "45%")
-        self.assertEqual(dict(report.stats)["Overall project progress"], "45.0%")
+
+        for percent, work_display, project_display in (
+            (45, "45%", "45.0%"),
+            (Decimal("45.25"), "45.25%", "45.3%"),
+        ):
+            with self.subTest(percent=percent):
+                record_progress(actor=self.owner, project_id=self.project.pk, task_id=task.pk,
+                                progress_percent=percent, status="auto")
+                self.assertContains(self.client.get(list_url), work_display)
+                self.assertContains(self.client.get(detail_url), work_display)
+                report = build_report(project=self.project, actor=self.owner, filters=form.cleaned_data)
+                self.assertEqual(report.rows[0][3], work_display)
+                self.assertEqual(dict(report.stats)["Overall project progress"], project_display)

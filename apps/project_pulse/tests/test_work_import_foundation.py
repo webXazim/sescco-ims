@@ -46,12 +46,19 @@ class PulseWorkImportFoundationTests(TestCase):
         data.update(changes)
         return save_task(actor=self.owner, project_id=self.project.pk, data=data)
 
-    def test_category_form_requires_name_only(self):
-        self.assertEqual(list(PulseCategoryForm().fields), ["name"])
+    def test_category_form_accepts_an_optional_section(self):
+        form = PulseCategoryForm()
+        self.assertEqual([name for name, field in form.fields.items() if field.required], ["name"])
+        self.assertFalse(form.fields["section"].required)
         self.client.force_login(self.user)
-        response = self.client.post(reverse("project_pulse:category_new", args=[self.project.code]), {"name": "Cable Installation"})
+        url = reverse("project_pulse:category_new", args=[self.project.code])
+        response = self.client.post(url, {"name": "Cable Installation"})
         self.assertEqual(response.status_code, 302)
-        self.assertTrue(PulseWorkCategory.objects.filter(project=self.project, name="Cable Installation").exists())
+        self.assertEqual(self.project.pulse_work_categories.get(name="Cable Installation").section, "")
+
+        response = self.client.post(url, {"name": "Cable Testing", "section": "Electrical"})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.project.pulse_work_categories.get(name="Cable Testing").section, "Electrical")
 
     def test_category_edit_preserves_legacy_description_order_weight(self):
         self.cat.description = "Legacy text"

@@ -15,14 +15,14 @@ SEARCH_LIMIT = 25
 def remember_project(request, project):
     """Only called after the project has passed existing access checks."""
     if request.method == 'GET':
-        selected = {'membership': request.company_membership.pk, 'project': project.pk}
+        selected = {'membership': str(request.company_membership.pk), 'project': project.pk}
         if request.session.get(SESSION_KEY) != selected:
             request.session[SESSION_KEY] = selected
 
 
 def remembered_project(request):
     value = request.session.get(SESSION_KEY)
-    if not isinstance(value, dict) or value.get('membership') != request.company_membership.pk:
+    if not isinstance(value, dict) or value.get('membership') != str(request.company_membership.pk):
         return None
     project_id = value.get('project')
     if not isinstance(project_id, int):

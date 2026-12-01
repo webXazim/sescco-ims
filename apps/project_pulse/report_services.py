@@ -134,7 +134,8 @@ def build_report(*, project, actor, filters, export=False):
         overall, _ = calculate_progress([project.pk])
         overall_data = overall[project.pk]
         rows = [(t.category.name, t.title, t.get_status_display(),
-                 f"{t.progress_percent}%" if t.progress_known else "Unknown", t.due_date or '') for t in tasks]
+                 f"{t.progress_percent.normalize():f}%" if t.progress_known else "Unknown",
+                 t.due_date or '') for t in tasks]
         return PulseReport(kind, 'Execution progress',
             ('Work Category', 'Work', 'Status', 'Completion', 'Target date'), rows,
             [('Filtered works', len(tasks)),
