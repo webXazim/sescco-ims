@@ -3,9 +3,9 @@
   <label class="pulse-checkbox"><input form="pulse-execution-form" type="checkbox" name="selected" value="{{ task.pk }}" data-execution-select aria-label="Select {{ task.title }}"> Select</label>
   <input form="pulse-execution-form" type="hidden" name="token_{{ task.pk }}" value="{{ task.pulse_edit_token }}">
   {% if task.tracking_method == 'quantity' %}
-  <label>Done ({{ task.unit|default:'qty' }}) <input form="pulse-execution-form" type="number" name="value_{{ task.pk }}" min="0" step="0.0001" value="{{ task.completed_quantity|default_if_none:''|floatformat:'-4u' }}" data-execution-measurement aria-label="Completed quantity for {{ task.title }}"></label>
+  <label>Done ({{ task.unit|default:'qty' }}) <input form="pulse-execution-form" type="number" name="value_{{ task.pk }}" min="0" step="0.0001" value="{{ task.completed_quantity|default_if_none:''|floatformat:'-4u' }}" required data-execution-measurement aria-label="Completed quantity for {{ task.title }}"></label>
   {% else %}
-  <label>Completion % <input form="pulse-execution-form" type="number" name="value_{{ task.pk }}" min="0" max="100" step="0.01" value="{{ task.progress_percent|floatformat:'-2u' }}" data-execution-measurement aria-label="Completion for {{ task.title }}"></label>
+  <label>Completion % <input form="pulse-execution-form" type="number" name="value_{{ task.pk }}" min="0" max="100" step="0.01" value="{{ task.progress_percent|floatformat:'-2u' }}" required data-execution-measurement aria-label="Completion for {{ task.title }}"></label>
   {% endif %}
   <details><summary>Issues, remarks &amp; status</summary>
     <label>Issues<textarea form="pulse-execution-form" name="issues_{{ task.pk }}" maxlength="5000" rows="2">{{ task.issues }}</textarea></label>

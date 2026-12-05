@@ -37,7 +37,19 @@ def verify_routes():
         functions = {node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
         assert function in functions, f'Undefined view: {module}.{function}'
     templates = ROOT/'templates/project_pulse'
+    # The current uploaded baseline intentionally retired global import URLs.
+    # Historical templates are retained, but must not be referenced by live pages.
+    retired = {'global_import_center.html', 'global_import_mapping.html',
+               'global_import_result.html', 'global_import_review.html'}
+    assert 'retired_global_import' in names
+    assert not any(n.startswith('global_import_') for n in names)
+    view_tree = ast.parse((ROOT/'apps/project_pulse/views.py').read_text())
+    handler = next(n for n in view_tree.body if isinstance(n, ast.FunctionDef) and n.name == 'retired_global_import')
+    assert any(isinstance(n, ast.Return) and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name) and n.value.func.id == 'HttpResponseGone' for n in ast.walk(handler)), 'Global importer retirement must remain HTTP 410'
     for file in templates.rglob('*.html'):
+        if file.name in retired:
+            continue
+        assert not any(name in file.read_text() for name in retired), f'Live template references retired importer: {file.name}'
         for match in re.findall(r"\{%\s*url\s+['\"]project_pulse:([a-zA-Z_0-9]+)['\"]", file.read_text()):
             assert match in names, f'Unknown route in {file.name}: {match}'
     return len(names)

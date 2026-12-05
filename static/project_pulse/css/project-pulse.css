@@ -306,7 +306,7 @@
 .pulse-section-tabs a:hover { color:#214b79; }.pulse-section-tabs a[aria-current] { border-bottom-color:#32679a; color:#214b79; }
 .pulse-shell .pulse-page-head { gap:14px; margin-bottom:18px; }.pulse-shell .pulse-page-head h1 { overflow-wrap:anywhere; }.pulse-shell .pulse-page-head > div:first-child { min-width:0; }
 .pulse-shell .pulse-breadcrumb { flex-wrap:wrap; margin-bottom:12px; }.pulse-shell .pulse-table th,.pulse-shell .pulse-table td { padding-block:10px; }
-.pulse-shell .pulse-table-wrap { max-height: min(70vh, 780px); overflow:auto; overscroll-behavior:contain; }
+.pulse-shell .pulse-table-wrap { max-height: min(70vh, 780px); overflow:auto; overscroll-behavior:auto; }
 .pulse-shell .pulse-table-wrap .pulse-table thead th { position:sticky; top:0; z-index:1; background:#f4f7fa; }
 .pulse-project-row-link { text-decoration:none; display:block; }.pulse-project-row-link:hover strong { color:#175b93; text-decoration:underline; }
 .pulse-shell tr[data-pulse-project-row] { cursor:pointer; }.pulse-shell tr[data-pulse-project-row]:hover td,.pulse-shell tr[data-pulse-project-row]:focus-within td { background:#f2f6fb; }
@@ -320,7 +320,7 @@
   .pulse-shell.sidebar-open { overflow:hidden; }.pulse-shell.sidebar-open::after { content:none; }
   .pulse-shell .pulse-content { padding:14px 14px 28px; }.pulse-shell .pulse-topbar-current { display:none; }.pulse-shell .pulse-current-separator { display:none; }
   .pulse-shell .pulse-section-tabs { gap:15px; margin-bottom:15px; }.pulse-shell .pulse-section-tabs a { padding-block:12px; }
-  .pulse-shell .pulse-table-wrap { max-height:65vh; }.pulse-shell .pulse-page-actions { flex-wrap:wrap; }
+  .pulse-shell .pulse-table-wrap { max-height:none; }.pulse-shell .pulse-page-actions { flex-wrap:wrap; }
 }
 @media(max-width:600px) { .pulse-shell .pulse-topbar-link { display:none; }.pulse-shell .pulse-page-head .btn { max-width:100%; white-space:normal; }.pulse-shell .pulse-table td,.pulse-shell .pulse-table th { padding-inline:10px; }.pulse-shell .pulse-filter-row { padding:12px; }.pulse-shell .pulse-select-label { flex:1 1 140px; } }
 @media(prefers-reduced-motion:reduce) { .pulse-shell .sidebar,.pulse-shell .main,.pulse-shell .pulse-nav-chevron { transition:none; } }
@@ -336,7 +336,7 @@
 .pulse-inline-edit summary { cursor:pointer; color:#245b86; }
 .pulse-expanded-cell { padding:0 !important; background:#f5f7fa; }
 .pulse-expanded-works { padding:12px; background:#fff; border-left:3px solid #3575b8; }
-.pulse-expanded-works .pulse-table-wrap { max-height:70vh; overflow:auto; }
+.pulse-shell .pulse-expanded-works .pulse-table-wrap { max-height:none; overflow:auto; }
 .pulse-expanded-works .pulse-table { min-width:650px; }
 @media(max-width:700px){.pulse-execution-toolbar{align-items:flex-start}.pulse-expanded-works{padding:6px}.pulse-inline-edit{min-width:150px}}
 /* Global U10: confidential financial dashboards. */
@@ -427,4 +427,46 @@
   .pulse-shell .pulse-nav-chevron { transition: none !important; }
   .pulse-shell .pulse-nav-section::details-content,
   .pulse-shell .pulse-project-switcher::details-content { transition: none !important; }
+}
+
+/* Pulse UX: let native wheel/touch scrolling chain to the document. Keep one
+   vertical scroll owner for expanded category tables and small screens. */
+.pulse-shell .pulse-table-wrap:has(> .pulse-work-category-table) { max-height:none; }
+.pulse-shell .pulse-table-wrap { min-width:0; max-width:100%; scroll-padding-top:40px; }
+.pulse-shell .pulse-table-wrap:focus-visible { outline:2px solid #32679a; outline-offset:-2px; }
+.pulse-shell .pulse-table > tbody > tr:focus-within > td { background:#f5f8fc; }
+.pulse-shell .pulse-table > tbody > tr.pulse-edit-selected > td { background:#edf5ff; }
+.pulse-shell .pulse-table > tbody > tr.pulse-edit-dirty:not(.pulse-edit-selected) > td { background:#fff9ed; }
+.pulse-shell .pulse-table > tbody > tr > td:first-child:has(.pulse-expanded-works) { background:#fff; }
+.pulse-shell .pulse-table td,.pulse-shell .pulse-table th { padding-inline:14px; }
+.pulse-shell .pulse-works-table th,.pulse-shell .pulse-works-table td { padding-inline:10px; }
+.pulse-shell .pulse-expanded-works .pulse-table td:first-child { min-width:55px; }
+.pulse-shell .pulse-works-table .pulse-work-description { min-width:220px; }
+.pulse-shell .pulse-table .pulse-work-description strong,.pulse-shell .pulse-table td strong { overflow-wrap:anywhere; }
+.pulse-shell .pulse-filter-row label { min-width:0; }
+.pulse-shell .pulse-filter-row .pulse-checkbox { display:flex; align-items:center; gap:6px; }
+.pulse-shell .pulse-filter-row .pulse-checkbox input { width:16px; height:16px; flex:0 0 16px; }
+.pulse-shell .pulse-filter-row select { max-width:100%; }
+.pulse-shell .pulse-panel-head { flex-wrap:wrap; }
+.pulse-shell .pulse-page-actions,.pulse-shell .pulse-row-actions { gap:8px; }
+.pulse-shell .pulse-execution-toolbar { gap:8px; }
+.pulse-shell .pulse-execution-toolbar button:disabled { opacity:.55; cursor:not-allowed; }
+.pulse-shell .pulse-inline-edit input[type=number] { font-variant-numeric:tabular-nums; }
+.pulse-shell .pulse-inline-edit :is(input,textarea,select):focus-visible { outline:2px solid #32679a; outline-offset:1px; }
+.pulse-shell .pulse-edit-dock { position:fixed; bottom:12px; right:18px; z-index:34; display:flex; align-items:center; gap:10px; max-width:calc(100vw - 36px); padding:8px 10px; border:1px solid #b6c7d9; background:#fff; box-shadow:0 3px 14px #23394d26; border-radius:8px; }
+.pulse-shell .pulse-edit-dock[hidden] { display:none; }
+.pulse-shell .pulse-edit-dock span { font-size:12px; color:#334155; }
+.pulse-shell.pulse-edit-dock-visible .pulse-content { padding-bottom:100px; }
+.pulse-shell [id^="category-"] { scroll-margin-top:70px; }
+@media (max-width:920px) {
+  .pulse-shell .pulse-table-wrap { max-height:none; }
+  .pulse-shell .pulse-edit-dock { bottom: max(10px, env(safe-area-inset-bottom)); right:10px; left:10px; max-width:none; justify-content:space-between; }
+  .pulse-shell.sidebar-open .pulse-edit-dock { display:none; }
+  .pulse-shell .pulse-work-filters label:not(.pulse-checkbox) { flex:1 1 140px; min-width:0; }
+}
+@media (max-width:600px) {
+  .pulse-shell .pulse-table td,.pulse-shell .pulse-table th { padding-inline:9px; }
+  .pulse-shell .pulse-execution-toolbar { padding:10px; }
+  .pulse-shell .pulse-edit-dock .btn { padding-inline:10px; }
+  .pulse-shell .pulse-edit-dock span { overflow-wrap:anywhere; }
 }
