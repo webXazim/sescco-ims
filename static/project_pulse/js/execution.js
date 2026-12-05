@@ -42,12 +42,64 @@
     });
     refreshDock();
   }
+  // Notes use the same form-associated fields and signed row token. Keep the
+  // draft isolated until Apply; Cancel and Escape restore the prior draft.
+  function setupNotes(row) {
+    const dialog = row.querySelector('[data-notes-dialog]');
+    const open = row.querySelector('[data-notes-open]');
+    if (!dialog || !open || typeof dialog.showModal !== 'function') return;
+    const controls = [...dialog.querySelectorAll('textarea, select')];
+    const preview = row.querySelector('[data-notes-preview]');
+    let snapshot = null;
+    function renderPreview() {
+      if (!preview) return;
+      preview.replaceChildren();
+      function line(label, value, className = '') {
+        const span = document.createElement('span');
+        span.className = className;
+        span.textContent = label + (value.length > 65 ? value.slice(0, 64) + '…' : value);
+        preview.append(span);
+      }
+      const issues = dialog.querySelector('[data-notes-issues]').value.trim();
+      const remarks = dialog.querySelector('[data-notes-remarks]').value.trim();
+      const status = dialog.querySelector('[data-notes-status]');
+      if (issues) line('Issue: ', issues, 'pulse-category-issue');
+      if (remarks) line('Remark: ', remarks);
+      if (!issues && !remarks) line('', '—');
+      if (status.value !== 'keep') line('Status: ', status.options[status.selectedIndex].text);
+      const pending = controls.some(control => control.value !== initial.get(control));
+      if (pending) line('', 'Unsaved notes', 'pulse-category-notes-pending');
+    }
+    function restore() {
+      if (snapshot) controls.forEach((control, i) => { control.value = snapshot[i]; });
+      snapshot = null;
+    }
+    open.hidden = false;
+    open.addEventListener('click', () => {
+      if (dialog.open) return;
+      snapshot = controls.map(control => control.value);
+      dialog.showModal();
+    });
+    function cancel() { restore(); dialog.close(); refresh(); open.focus(); }
+    dialog.querySelectorAll('[data-notes-cancel]').forEach(button => button.addEventListener('click', cancel));
+    dialog.addEventListener('cancel', event => { event.preventDefault(); cancel(); });
+    dialog.addEventListener('close', () => { if (!dialog.open) { restore(); refresh(); } });
+    dialog.querySelector('[data-notes-apply]').addEventListener('click', () => {
+      for (const control of controls) { if (!control.checkValidity()) { control.reportValidity(); return; } }
+      if (snapshot && controls.some((control, i) => control.value !== snapshot[i])) selected(row).checked = true;
+      snapshot = null;
+      renderPreview();
+      dialog.close(); refresh(); open.focus();
+    });
+  }
   rows.forEach(row => {
     row.addEventListener('input', event => {
+      if (event.target.closest('[data-notes-dialog][open]')) return;
       if (fields(row).includes(event.target)) selected(row).checked = true;
       refresh();
     });
-    row.addEventListener('change', refresh);
+    row.addEventListener('change', event => { if (!event.target.closest('[data-notes-dialog][open]')) refresh(); });
+    setupNotes(row);
   });
   all.addEventListener('change', () => { rows.forEach(row => { selected(row).checked = all.checked; }); refresh(); });
   fill.addEventListener('click', () => {
@@ -63,6 +115,7 @@
         if ((control.matches('input[type=number]') && control.value === '') || !control.checkValidity()) {
           event.preventDefault();
           const details = control.closest('details'); if (details) details.open = true;
+          const dialog = control.closest('[data-notes-dialog]'); if (dialog && !dialog.open) row.querySelector('[data-notes-open]')?.click();
           count.textContent = 'Check the selected work values before saving.';
           control.reportValidity(); control.focus(); return;
         }

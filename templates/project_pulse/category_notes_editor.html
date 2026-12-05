@@ -1,0 +1,11 @@
+<button type="button" class="pulse-category-notes-button" data-notes-open aria-haspopup="dialog" aria-controls="pulse-notes-{{ task.pk }}" hidden>Edit notes</button>
+<dialog class="pulse-notes-dialog" id="pulse-notes-{{ task.pk }}" data-notes-dialog aria-labelledby="pulse-notes-title-{{ task.pk }}">
+  <div class="pulse-notes-head"><div><h3 id="pulse-notes-title-{{ task.pk }}">Work notes &amp; status</h3><p>{{ task.title }}</p></div><button type="button" data-notes-cancel class="pulse-notes-close" aria-label="Close notes">×</button></div>
+  <div class="pulse-notes-fields">
+    <label>Issues<textarea form="pulse-execution-form" name="issues_{{ task.pk }}" maxlength="5000" rows="3" data-notes-issues>{{ task.issues }}</textarea></label>
+    <label>Remarks<textarea form="pulse-execution-form" name="remarks_{{ task.pk }}" maxlength="5000" rows="3" data-notes-remarks>{{ task.remarks }}</textarea></label>
+    <label>Work status <select form="pulse-execution-form" name="status_{{ task.pk }}" data-notes-status><option value="keep">Keep current exception / automatic</option><option value="auto">Automatic (clear exception)</option><option value="blocked">Blocked</option><option value="on_hold">On hold</option><option value="cancelled">Cancelled</option></select></label>
+    <small>Current saved status: {{ task.get_status_display }}</small>
+  </div>
+  <div class="pulse-notes-footer"><small>Apply stages the changes. Save selected works to commit.</small><div><button type="button" class="btn" data-notes-cancel>Cancel</button><button type="button" class="btn btn-primary" data-notes-apply>Apply changes</button></div></div>
+</dialog>

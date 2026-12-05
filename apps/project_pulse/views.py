@@ -755,12 +755,25 @@ def category_detail(request, code, category_id):
     project = _project_for_request(request, code)
     category = _category_for_request(project, category_id)
     context = _context(request, page_key="pulse-categories", title=f"{category.name} · Work Category")
+    search = request.GET.get("q", "").strip()[:120]
+    statuses = [(key, label) for key, label in PulseTask.Status.choices if key != PulseTask.Status.CANCELLED]
+    status = request.GET.get("status", "")
+    if status not in dict(statuses):
+        status = ""
+    from urllib.parse import urlencode
+    filter_query = urlencode({k: v for k, v in (("q", search), ("status", status)) if v})
     scheduled = []
     page = None
     if context["pulse_can_view_tasks"]:
         qs = (PulseTask.objects.filter(category=category, archived_at__isnull=True).select_related("category__project", "assigned_to__user")
               .exclude(status=PulseTask.Status.CANCELLED)
               .order_by("sort_order", "due_date", "pk"))
+        if search:
+            qs = qs.filter(Q(title__icontains=search) | Q(serial_number__icontains=search) |
+                           Q(description__icontains=search) | Q(unit__icontains=search) |
+                           Q(issues__icontains=search) | Q(remarks__icontains=search))
+        if status:
+            qs = qs.filter(status=status)
         page = Paginator(qs, 50).get_page(request.GET.get("page"))
         scheduled = list(page.object_list)
         decorate_rows(request, project, scheduled, context)
@@ -776,7 +789,8 @@ def category_detail(request, code, category_id):
     return render(request, "project_pulse/category_detail.html", {
         **context, "project": project, "category": category, "scheduled": scheduled,
         "page": page, "metrics": metric, "approved_expenses": expenses,
-        "budget_row": budget,
+        "budget_row": budget, "search_query": search, "selected_status": status,
+        "statuses": statuses, "filter_query": filter_query,
         "work_editable": _pulse_work_editable(project) and category.archived_at is None,
     })
 

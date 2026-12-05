@@ -118,3 +118,45 @@ class ExecutionScheduleTests(TestCase):
         self.assertNotContains(self.client.get(reverse("project_pulse:task_new", args=[self.project.code])), 'name="progress_weight"')
         homepage = self.client.get(reverse("project_pulse:home"))
         self.assertNotContains(homepage, "My Tasks")
+
+    def test_category_register_filters_are_scoped_and_keep_full_metrics(self):
+        cat = self.new_category("Foundation")
+        other = self.new_category("Other category")
+        first = self.new_work(cat, "Concrete placement")
+        self.new_work(cat, "Reinforcement")
+        self.new_work(other, "Concrete unrelated")
+        record_progress(actor=self.owner, project_id=self.project.pk, task_id=first.pk,
+                        progress_percent=100)
+        url = reverse("project_pulse:category_detail", args=[self.project.code, cat.pk])
+        detail = self.client.get(url, {"q": "Concrete", "status": "completed"})
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual([w.pk for w in detail.context["scheduled"]], [first.pk])
+        self.assertEqual(detail.context["metrics"]["task_count"], 2)
+        self.assertContains(detail, 'data-notes-dialog')
+        self.assertContains(detail, f'name="token_{first.pk}"')
+        self.assertNotContains(detail, "Concrete unrelated")
+        self.assertNotContains(detail, "Reinforcement")
+        self.assertContains(detail, 'name="return_q" value="Concrete"')
+        self.assertContains(detail, 'name="return_status" value="completed"')
+
+    def test_category_register_notes_save_uses_existing_execution_service(self):
+        cat = self.new_category("Civil")
+        work = self.new_work(cat, "Casting")
+        url = reverse("project_pulse:category_detail", args=[self.project.code, cat.pk])
+        response = self.client.get(url, {"q": "Casting"})
+        row = response.context["scheduled"][0]
+        self.assertTrue(row.pulse_can_update)
+        result = self.client.post(reverse("project_pulse:execution_update", args=[self.project.code]), {
+            "selected": str(row.pk), f"token_{row.pk}": row.pulse_edit_token,
+            f"value_{row.pk}": "42.5", f"issues_{row.pk}": "Inspection pending",
+            f"remarks_{row.pk}": "Measured", f"status_{row.pk}": "keep",
+            "return_view": "detail", "return_detail": cat.pk, "return_q": "Casting", "return_page": "1",
+        })
+        self.assertEqual(result.status_code, 302)
+        self.assertTrue(result.url.startswith(url + "?"))
+        self.assertIn("q=Casting", result.url)
+        work.refresh_from_db()
+        self.assertEqual(work.progress_percent, Decimal("42.50"))
+        self.assertEqual(work.issues, "Inspection pending")
+        self.assertEqual(work.remarks, "Measured")
+        self.assertIn("issues", work.import_provenance["manual"])
